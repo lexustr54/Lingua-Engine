@@ -4,11 +4,34 @@ Protocol: one JSON object per line. The host owns process lifetime.
 """
 import json
 import os
+import re
+from collections import Counter
 import sys
 from pathlib import Path
 
 def emit(value):
     print(json.dumps(value, ensure_ascii=True, separators=(",", ":")), flush=True)
+
+# Small deterministic glossary for isolated UI verbs. Sentence context still goes
+# through the learned model; this only covers exact single-word commands.
+GLOSSARY = {
+    "find": "Bul", "open": "Aç", "close": "Kapat", "save": "Kaydet",
+    "load": "Yükle", "exit": "Çık", "start": "Başlat",
+    "continue": "Devam et", "cancel": "İptal et", "retry": "Tekrar dene",
+    "delete": "Sil", "confirm": "Onayla", "back": "Geri",
+}
+
+def acceptable(source, target):
+    if not target or len(target) > max(90, len(source) * 5 + 30):
+        return False
+    words = re.findall(r"\w+", target.casefold())
+    source_words = re.findall(r"\w+", source.casefold())
+    if len(words) >= 6 and max(Counter(words).values()) >= 4:
+        # Detect model loops but allow legitimate repeated words in the input.
+        for word, count in Counter(words).items():
+            if count >= 4 and count > max(3, Counter(source_words).get(word, 0) + 2) and count / len(words) >= 0.4:
+                return False
+    return True
 
 def main():
     try:
@@ -39,14 +62,24 @@ def main():
             if any(len(row) > 512 for row in tokens):
                 raise ValueError("A text exceeds the 512-token limit. Split it into shorter segments.")
             result = translator.translate_batch(tokens, target_prefix=[[prefix]] * len(tokens) if prefix else None,
-                beam_size=3, max_input_length=512, max_decoding_length=512, replace_unknowns=True,
+                beam_size=3, max_input_length=512,
+                max_decoding_length=min(512, max(24, max(len(t) for t in tokens) * 4 + 12)),
+                repetition_penalty=1.15, no_repeat_ngram_size=3, replace_unknowns=True,
                 batch_type="tokens", max_batch_size=1024)
             translated = []
-            for row in result:
+            for source, row in zip(items, result):
                 out = row.hypotheses[0]
                 if prefix and out and out[0] == prefix:
                     out = out[1:]
-                translated.append(sp.decode(out).strip())
+                candidate = sp.decode(out).strip()
+                known = GLOSSARY.get(source.casefold())
+                if known:
+                    candidate = known if source[:1].isupper() else known.lower()
+                if not acceptable(source, candidate):
+                    # Failing this call leaves the affected row blank in batch mode,
+                    # rather than silently keeping a broken or hallucinated result.
+                    raise ValueError("Translation quality check failed (excessive repetition or length).")
+                translated.append(candidate)
             emit({"id": request_id, "translations": translated})
         except Exception as exc:
             emit({"id": data.get("id") if isinstance(locals().get("data"),dict) else None, "error": str(exc)})

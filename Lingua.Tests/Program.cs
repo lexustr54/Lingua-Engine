@@ -22,7 +22,7 @@ if(args.Length==3&&args[0]=="--offline-smoke")
     var sources=new[]{"New Game","Hello, {player}!","Find %d crystals.","First line.\nSecond line.","Open the gate."};
     var result=await translator.TranslateMany(sources,CancellationToken.None);
     Assert(result.Length==sources.Length);
-    for(int i=0;i<result.Length;i++){Assert(!string.IsNullOrWhiteSpace(result[i]));Assert(Qa.Check(sources[i],result[i]).Length==0);Console.WriteLine(sources[i]+" => "+result[i]);}
+    for(int i=0;i<result.Length;i++){Assert(!string.IsNullOrWhiteSpace(result[i]));Assert(Qa.Check(sources[i],result[i]).Length==0);Assert(result[i].Length<Math.Max(90,sources[i].Length*5+30),"Unexpected runaway translation.");Console.WriteLine(sources[i]+" => "+result[i]);}
     Assert(result.Where((r,i)=>r!=sources[i]).Count()>=3,"Expected actual Turkish translations.");
     Console.WriteLine("PASS local English-Turkish inference with protected placeholders");
     return 0;
