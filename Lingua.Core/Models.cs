@@ -100,13 +100,13 @@ public static class TextCodec
 public static partial class Qa
 {
     // Exact multiplicity; case and positional formatting matter.
-    private static readonly Regex Tokens=new(@"\{\{[^{}]+\}\}|\{[A-Za-z0-9_.!,:+\- ]+\}|%(?:\d+\$)?[-+0# ]*\d*(?:\.\d+)?[diuoxXfFeEgGaAcspn%]|</?[A-Za-z][^<>\r\n]*>|\\(?:[nrt]|[A-Za-z]+\[\d+\])|\[[A-Za-z_][A-Za-z0-9_.]*\]",RegexOptions.Compiled);
+    internal static readonly Regex Protected=new(@"\{\{[^{}]+\}\}|\{[A-Za-z0-9_.!,:+\- ]+\}|%(?:\d+\$)?[-+0# ]*\d*(?:\.\d+)?[diuoxXfFeEgGaAcspn%]|</?[A-Za-z][^<>\r\n]*>|\\(?:[nrt]|[A-Za-z]+\[\d+\])|\[[A-Za-z_][A-Za-z0-9_.]*\]",RegexOptions.Compiled);
     public static string[] Check(string source,string target)
     {
         if(string.IsNullOrEmpty(target)) return Array.Empty<string>();
         var issues=new List<string>();
-        var a=Tokens.Matches(source).Select(m=>m.Value).OrderBy(x=>x,StringComparer.Ordinal);
-        var b=Tokens.Matches(target).Select(m=>m.Value).OrderBy(x=>x,StringComparer.Ordinal);
+        var a=Protected.Matches(source).Select(m=>m.Value).OrderBy(x=>x,StringComparer.Ordinal);
+        var b=Protected.Matches(target).Select(m=>m.Value).OrderBy(x=>x,StringComparer.Ordinal);
         if(!a.SequenceEqual(b,StringComparer.Ordinal)) issues.Add("Yer tutucu / biçim etiketi uyuşmuyor");
         if(target.Contains('\0')||target.Contains('\uFFFD')) issues.Add("Geçersiz karakter");
         if(source.Count(c=>c=='\n')!=target.Count(c=>c=='\n')) issues.Add("Satır sayısı farklı");

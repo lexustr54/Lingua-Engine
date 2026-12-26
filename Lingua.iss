@@ -1,5 +1,5 @@
 #define AppName "Lingua Engine"
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
 [Setup]
 AppId={{36BCE3C7-AAEE-4C49-AA44-4DAD405232D3}
 AppName={#AppName}
@@ -10,7 +10,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=dist
-OutputBaseFilename=Lingua-Engine-Setup-v0.1.0
+OutputBaseFilename=Lingua-Engine-Setup-v0.2.0
 SetupIconFile=assets\lingua.ico
 Compression=lzma2
 SolidCompression=yes

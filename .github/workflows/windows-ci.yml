@@ -11,7 +11,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -31,6 +31,20 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish Lingua.PatchRunner/Lingua.PatchRunner.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o portable/PatchRunner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'x64'
+      - name: Build portable offline translation runtime
+        shell: pwsh
+        run: ./OfflineEngine/BUILD_RUNTIME.ps1 -Destination portable/OfflineEngine
+      - name: Test actual English to Turkish local inference
+        shell: pwsh
+        run: |
+          $runtime=(Resolve-Path 'portable/OfflineEngine').Path
+          $model=Join-Path $env:RUNNER_TEMP 'lingua-en-tr'
+          dotnet run --project Lingua.Tests/Lingua.Tests.csproj -c Release -- --offline-smoke "$runtime" "$model"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate generated patch executable
         shell: pwsh
@@ -63,7 +77,7 @@ jobs:
           Get-ChildItem portable -File -Recurse | Where-Object Name -like '*.exe' | Get-FileHash -Algorithm SHA256 | Format-Table
       - uses: actions/upload-artifact@v4
         with:
-          name: Lingua-Engine-v0.1.0-Windows-x64
+          name: Lingua-Engine-v0.2.0-Windows-x64-Test
           path: portable/
           if-no-files-found: error
           retention-days: 14

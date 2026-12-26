@@ -30,7 +30,7 @@ public partial class MainWindow : Window
         statsTimer.Tick+=(_,_)=>{statsTimer.Stop();UpdateStats();};
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Save,(_,_)=>Save_Click(this,new RoutedEventArgs())));
         InputBindings.Add(new KeyBinding(ApplicationCommands.Save,Key.S,ModifierKeys.Control));
-        ready=true;BindProject(new(),null);Show(StudioPage,"Çeviri stüdyosu",StudioNav);
+        UpdateOfflineStatus();ready=true;BindProject(new(),null);Show(StudioPage,"Çeviri stüdyosu",StudioNav);
     }
     private void Show(FrameworkElement p,string name,Button nav)
     {
@@ -42,7 +42,7 @@ public partial class MainWindow : Window
     private void ShowStudio_Click(object s,RoutedEventArgs e)=>Show(StudioPage,"Çeviri stüdyosu",StudioNav);
     private void ShowProject_Click(object s,RoutedEventArgs e)=>Show(ProjectPage,"Proje ve tarama",ProjectNav);
     private void ShowPatch_Click(object s,RoutedEventArgs e)=>Show(PatchPage,"Yama merkezi",PatchNav);
-    private void ShowAi_Click(object s,RoutedEventArgs e)=>Show(AiPage,"Çeviri yardımı",AiNav);
+    private void ShowAi_Click(object s,RoutedEventArgs e){UpdateOfflineStatus();Show(AiPage,"Çeviri yardımı",AiNav);}
     private void Status(string message)=>StatusText.Text=message;
     private void Fail(Exception ex)
     {Status("İşlem tamamlanmadı: "+ex.Message);MessageBox.Show(this,ex.Message,"Lingua Engine",MessageBoxButton.OK,MessageBoxImage.Error);}
@@ -217,6 +217,114 @@ public partial class MainWindow : Window
     {if(busy)return;var d=new SaveFileDialog{Filter="Çeviri hafızası|*.linguamemory",FileName="turkish.linguamemory"};if(d.ShowDialog(this)==true)try{DataIO.Save(d.FileName,Exchange.Memory(project));Status("Hafıza kaydedildi.");}catch(Exception ex){Fail(ex);}}
     private void MemoryImport_Click(object s,RoutedEventArgs e)
     {if(busy)return;var d=new OpenFileDialog{Filter="Çeviri hafızası|*.linguamemory"};if(d.ShowDialog(this)==true)try{int n=Exchange.ApplyMemory(project,DataIO.Load<Dictionary<string,string>>(d.FileName));dirty|=n>0;RefreshFilter();ShowSelected();UpdateStats();Status($"{n} çeviri aktarıldı.");}catch(Exception ex){Fail(ex);}}
+    private OfflineModel Offline=>new(Path.Combine(storage,"offline-models","en-tr"));
+    private OfflineTranslator NewOffline()=>new(Path.Combine(AppContext.BaseDirectory,"OfflineEngine"),Offline.ModelPath);
+    private void UpdateOfflineStatus()
+    {
+        if(OfflineStatus==null)return;
+        bool runtime=File.Exists(Path.Combine(AppContext.BaseDirectory,"OfflineEngine","python.exe"))&&File.Exists(Path.Combine(AppContext.BaseDirectory,"OfflineEngine","translate_worker.py"));
+        OfflineStatus.Text=!runtime?"Çalışma ortamı eksik — tam Windows ZIP paketini çıkar.":Offline.IsReady?"✓ İngilizce–Türkçe modeli hazır":"İlk kullanım — İngilizce–Türkçe modeli kurulmalı";
+    }
+    private bool OfflineReady()
+    {
+        UpdateOfflineStatus();
+        if(Offline.IsReady&&File.Exists(Path.Combine(AppContext.BaseDirectory,"OfflineEngine","python.exe"))&&File.Exists(Path.Combine(AppContext.BaseDirectory,"OfflineEngine","translate_worker.py")))return true;
+        ShowAi_Click(this,new());Status("Önce çevrimdışı çeviri motorunu hazırla.");return false;
+    }
+    private async void OfflineInstall_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;
+        if(Offline.IsReady){UpdateOfflineStatus();Status("Model zaten kurulu.");return;}
+        if(!Ask("İngilizce–Türkçe modelini resmi Argos sunucusundan (argos-net.com) bir kez indir ve yerel olarak kur? Metinlerin gönderilmez."))return;
+        await SetupOffline(null);
+    }
+    private async void OfflineImport_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;
+        if(Offline.IsReady){Status("Model zaten kurulu.");return;}
+        var d=new OpenFileDialog{Filter="Argos çeviri modeli|*.argosmodel",Title="Güvenilen İngilizce–Türkçe modelini seç"};
+        if(d.ShowDialog(this)==true)await SetupOffline(d.FileName);
+    }
+    private async Task SetupOffline(string? package)
+    {
+        Begin();OfflineProgress.IsIndeterminate=true;
+        try
+        {
+            var progress=new System.Progress<string>(x=>{OfflineReport.Text=x;Status(x);});
+            if(package==null)await Offline.DownloadAsync(progress,cancel!.Token);
+            else await Task.Run(()=>Offline.InstallPackage(package,cancel!.Token));
+            await using var engine=NewOffline();
+            var result=await engine.TranslateMany(new[]{"New Game"},cancel!.Token);
+            OfflineReport.Text="Model doğrulandı. Örnek: New Game → "+result[0];Status("Çevrimdışı model hazır.");
+        }
+        catch(OperationCanceledException){Status("Model kurulumu durduruldu.");}
+        catch(Exception ex){Fail(ex);}
+        finally{OfflineProgress.IsIndeterminate=false;UpdateOfflineStatus();End();}
+    }
+    private async void OfflineOne_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||selected==null||!OfflineReady())return;
+        var item=selected;if(item.Target.Length>0&&!Ask("Mevcut çeviri makine çevirisi taslağıyla değiştirilsin mi?"))return;
+        Begin();OfflineProgress.IsIndeterminate=true;Status("Yerel makine çevirisi…");
+        try
+        {
+            await using var engine=NewOffline();var result=await engine.TranslateMany(new[]{item.Source},cancel!.Token);
+            if(string.IsNullOrWhiteSpace(result[0])||Qa.Check(item.Source,result[0]).Length>0)throw new InvalidDataException("Çeviri biçim kontrolünü geçemedi; eski metin korunuyor.");
+            item.Target=result[0];item.Reviewed=false;dirty=true;ShowSelected();UpdateStats();Status("Taslak hazır. Türkçe karşılığı ve bağlamı kontrol et.");
+        }
+        catch(OperationCanceledException){Status("Çeviri iptal edildi.");}
+        catch(Exception ex){Fail(ex);}
+        finally{OfflineProgress.IsIndeterminate=false;End();}
+    }
+    private async void OfflineBatch_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||!OfflineReady())return;
+        var items=project.Entries.Where(x=>string.IsNullOrEmpty(x.Target)).ToList();
+        if(items.Count==0){Status("Eksik çeviri yok.");return;}
+        if(!Ask($"{items.Count:N0} eksik metin İngilizce–Türkçe motoruyla çevrilsin mi? Mevcut çeviriler korunacak. Sonuçlar onaysız taslaktır."))return;
+        Begin();OfflineProgress.Value=0;int done=0,skipped=0;
+        try
+        {
+            await using var engine=NewOffline();var memory=Exchange.Memory(project);
+            foreach(var chunk in items.Chunk(16))
+            {
+                cancel!.Token.ThrowIfCancellationRequested();
+                var missing=chunk.Select(x=>x.Source).Distinct().Where(x=>!memory.ContainsKey(x)).ToArray();
+                if(missing.Length>0)
+                {
+                    var translations=new Dictionary<string,string>();
+                    try
+                    {
+                        var values=await engine.TranslateMany(missing,cancel.Token);
+                        for(int i=0;i<missing.Length;i++)translations[missing[i]]=values[i];
+                    }
+                    catch(InvalidDataException)
+                    {
+                        // Isolate overly long or malformed output instead of losing the entire batch.
+                        foreach(var source in missing)
+                        {
+                            cancel.Token.ThrowIfCancellationRequested();
+                            try{translations[source]=(await engine.TranslateMany(new[]{source},cancel.Token))[0];}
+                            catch(InvalidDataException){}
+                        }
+                    }
+                    foreach(var pair in translations)if(!string.IsNullOrWhiteSpace(pair.Value)&&Qa.Check(pair.Key,pair.Value).Length==0)memory[pair.Key]=pair.Value;
+                }
+                foreach(var item in chunk)
+                {
+                    if(memory.TryGetValue(item.Source,out var value)&&!string.IsNullOrWhiteSpace(value)&&Qa.Check(item.Source,value).Length==0){item.Target=value;item.Reviewed=false;done++;dirty=true;}
+                    else skipped++;
+                }
+                OfflineProgress.Value=100.0*(done+skipped)/items.Count;
+                OfflineReport.Text=$"{done+skipped:N0}/{items.Count:N0} işlendi · {done:N0} taslak · {skipped:N0} atlandı";
+                Status(OfflineReport.Text);UpdateStats();
+            }
+            OfflineReport.Text=$"Tamamlandı: {done:N0} taslak, {skipped:N0} atlandı. Kontrol et ve Ctrl+S ile kaydet.";Status(OfflineReport.Text);
+        }
+        catch(OperationCanceledException){OfflineReport.Text=$"Durduruldu. {done:N0} taslak projede kaldı; Ctrl+S ile kaydet.";Status(OfflineReport.Text);}
+        catch(Exception ex){Fail(ex);}
+        finally{ShowSelected();UpdateStats();RefreshFilter();End();}
+    }
     private bool WantAi(){if(AllowAi.IsChecked!=true){ShowAi_Click(this,new());Status("Önce yerel Ollama iznini aç.");return false;}translator.Model=ModelBox.Text;return true;}
     private async void Models_Click(object s,RoutedEventArgs e)
     {if(busy||!WantAi())return;Begin();try{var models=await translator.Models(cancel!.Token);ModelBox.ItemsSource=models;if(models.Length>0)ModelBox.SelectedIndex=0;AiReport.Text=$"{models.Length} yerel model bulundu.";}catch(Exception ex){Fail(ex);}finally{End();}}

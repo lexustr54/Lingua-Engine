@@ -21,6 +21,8 @@ del "%CD%\portable\PatchRunner\smoke-test.exe"
 echo.
 if not exist portable\licenses mkdir portable\licenses
 copy /Y licenses\runtime\*.txt portable\licenses\ >nul
+powershell -NoProfile -File OfflineEngine\BUILD_RUNTIME.ps1 -Destination portable/OfflineEngine
+if errorlevel 1 goto fail
 echo Build ready: portable\Lingua.exe
 pause
 exit /b 0

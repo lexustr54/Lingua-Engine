@@ -1,23 +1,30 @@
-# Lingua Engine — Türkçe Yama Stüdyosu (v0.1.0)
+# Lingua Engine — Türkçe Yama Stüdyosu (v0.2.0)
 
 Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygulaması. Üyelik, API anahtarı ve internet zorunlu değildir. Bu bir ilk geliştirici önizlemesidir; tüm oyun motorlarının paket biçimlerini açan evrensel bir unpacker değildir.
 
 ## Kur ve çalıştır
-1. ZIP'i ayrı bir klasöre çıkar. Windows x64 üzerinde [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) kurulu olmalı.
-2. `BUILD_WINDOWS.bat` çalıştır. Önce çekirdek testleri, sonra self-contained stüdyo ve tek dosyalı yama kurucu derlenir. Kurucu şablonu eklenmiş örnek yama ile çalıştırılarak smoke test edilir.
+1. **Windows test ZIP:** Tüm dosyaları aynı klasöre çıkar ve Lingua.exe dosyasını aç. Python veya .NET kurman gerekmez. Kaynaktan derlemek istersen Windows x64 üzerinde [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) ve Python 3.12 x64 kurulu olmalı.
+2. Yalnızca kaynak paketinde `BUILD_WINDOWS.bat` çalıştır. Önce çekirdek testleri, sonra self-contained stüdyo ve tek dosyalı yama kurucu derlenir. Kurucu şablonu eklenmiş örnek yama ile çalıştırılarak smoke test edilir.
 3. `CALISTIR.bat` veya `portable/Lingua.exe` dosyasını aç. Derlenmiş uygulamayı kullanmak için SDK gerekmez.
 4. Dilersen Inno Setup ile `Lingua.iss` derleyerek stüdyoya kurulum paketi oluştur.
+
+## Çevrimdışı otomatik çeviri (yeni)
+- Çeviri yardımı bölümünden **Modeli indir ve kur**: Argos İngilizce → Türkçe 1.5 modeli bir defa resmi sunucudan indirilir. Alternatif olarak güvenilen .argosmodel dosyası içe aktarılabilir. Model ağırlıkları ZIP içine dahil değildir.
+- CTranslate2 ve SentencePiece yerel CPU üzerinde çalışır; Ollama, LLM, API anahtarı veya abonelik gerekmez. Bu klasik makine çevirisidir (öğrenilmiş sinir ağı kullanır); desteklenen çeviri yönü EN → TR.
+- Seçili metni veya tüm eksikleri çevir. Mevcut çeviriler korunur, taslaklar onaysız kalır ve Ctrl+S ile kaydedilir. Durdurulabilir; biçim denetiminden geçmeyen satırlar atlanır. Çok uzun metinleri daha kısa parçalara bölmek gerekebilir.
+- Yer tutucular ve satır sonları korunur. Oyuna özgü bağlam, terimler ve dilbilgisi insan kontrolü gerektirir.
+- [Argos model kaynağı](https://www.argosopentech.com/), [CTranslate2](https://github.com/OpenNMT/CTranslate2), [SentencePiece](https://github.com/google/sentencepiece); taşınabilir çalışma ortamının lisansları kendi dosyalarıyla birlikte gelir.
 
 ## Çalışma akışı
 - **Proje ve tarama:** Önce oyun klasörünü seç. Demo oyunu seçeneği izole örnek oluşturur. Tarama yalnızca okur; teknik alan filtreleri ve kodlama seçilebilir.
 - **Çeviri stüdyosu:** Kaynak ve Türkçe metni yan yana gör; dosya, durum veya metinle filtrele. Çeviriyi onayla, CSV dışarı/içeri aktar, projeni kaydet.
-- **Çeviri yardımı:** Benzer değil, birebir eşleşen güvenilir çevirileri hafızadan doldur. Ollama seçeneği tamamen isteğe bağlıdır; yalnızca 127.0.0.1:11434'e bağlanır. Uygulama model indirmez. Ollama çalıştır, mevcut modelleri seç; taslakları kontrol et.
+- **Çeviri yardımı:** Benzer değil, birebir eşleşen güvenilir çevirileri hafızadan doldur. Ollama seçeneği tamamen isteğe bağlıdır; yalnızca 127.0.0.1:11434'e bağlanır. Ollama çalıştır, mevcut modelleri seç; taslakları kontrol et.
 - **Yama merkezi:** Şema, benzersiz dosya yolları, orijinal SHA-256, hedef SHA-256 ve çeviri değişikliklerini içeren sıkıştırılmış `.lingua` oluştur. Yama kaynak oyun dosyalarını **içermez**.
 - Göndermek istediğin yamayı bağımsız EXE olarak oluştur (derlenmiş PatchRunner şablonu gerekli). Kurucu dosyayı kendi içinde taşır. İmzasız EXE'lerde SmartScreen uyarısı görülebilir; yayın öncesi kendi test bilgisayarında test et.
 - Yama kurmadan önce oyunu kapat ve doğru sürümü seç. Ön doğrulama tüm dosyalar için başarılı olmadan değiştirme yapılmaz. Orijinal veri `.lingua-backups` içinde tutulur. Geri yükleme sırasında değişen dosyalar korunur.
 
 ## Desteklenen biçimler
-| Biçim | v0.1.0 |
+| Biçim | v0.2.0 |
 |---|---|
 | JSON | Değer dizgeleri, biçimi ve anahtarları koruyan aralık-temelli düzenleme |
 | RPG Maker MV/MZ | Açık data JSON; bilinen diyalog/karakter/veritabanı alanları, seçenekler |

@@ -13,6 +13,23 @@ string Render(ParsedDocument d,string target)=>Str(d.Render(new Dictionary<strin
 void Temp(Action<string> action){string dir=Path.Combine(Path.GetTempPath(),"lingua-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);try{action(dir);}finally{Directory.Delete(dir,true);}}
 void Fixture(string root){File.WriteAllText(Path.Combine(root,"lang.json"),"{\r\n  \"menu\": \"New Game\", \"name\": \"Hello, {player}!\", \"path\": \"abc.png\"\r\n}");}
 Project ProjectAt(string root){var p=Scanner.Scan(root,new()).Project;p.Name="Test";p.Entries.First(x=>x.Source=="New Game").Target="Yeni Oyun";p.Entries.First(x=>x.Source=="Hello, {player}!").Target="Merhaba, {player}!";return p;}
+if(args.Length==3&&args[0]=="--offline-smoke")
+{
+    var model=new OfflineModel(args[2]);
+    await model.DownloadAsync(new Progress<string>(Console.WriteLine),CancellationToken.None);
+    Assert(model.IsReady);
+    await using var translator=new OfflineTranslator(args[1],args[2]);
+    var sources=new[]{"New Game","Hello, {player}!","Find %d crystals.","First line.\nSecond line.","Open the gate."};
+    var result=await translator.TranslateMany(sources,CancellationToken.None);
+    Assert(result.Length==sources.Length);
+    for(int i=0;i<result.Length;i++){Assert(!string.IsNullOrWhiteSpace(result[i]));Assert(Qa.Check(sources[i],result[i]).Length==0);Console.WriteLine(sources[i]+" => "+result[i]);}
+    Assert(result.Where((r,i)=>r!=sources[i]).Count()>=3,"Expected actual Turkish translations.");
+    Console.WriteLine("PASS local English-Turkish inference with protected placeholders");
+    return 0;
+}
+Test("offline protected fragments roundtrip",()=>{var line=new MaskedLine("  Hello {player}!\r\nFind %d crystals. <b>Go!</b> ");Assert(line.Parts.SequenceEqual(new[]{"Hello","Find","crystals.","Go!"}));var result=line.Restore(new[]{"Merhaba","Bul","kristal.","Git!"});Assert(result=="  Merhaba {player}!\r\nBul %d kristal. <b>Git!</b> ");Assert(Qa.Check("  Hello {player}!\r\nFind %d crystals. <b>Go!</b> ",result).Length==0);});
+Test("offline rejects missing fragment translations",()=>Reject(()=>new MaskedLine("Hello {player}!").Restore(Array.Empty<string>())));
+Test("offline rejects invalid language model",()=>Temp(root=>{string package=Path.Combine(root,"x.argosmodel");using(var zip=ZipFile.Open(package,ZipArchiveMode.Create)){using var w=new StreamWriter(zip.CreateEntry("wrong/metadata.json").Open());w.Write("{\"from_code\":\"tr\",\"to_code\":\"en\"}");}var model=new OfflineModel(Path.Combine(root,"model"));Reject(()=>model.InstallPackage(package));Assert(!model.IsReady);}));
 if(args.Length==3&&args[0]=="--make-smoke-installer")
 {
     Temp(root=>{Fixture(root);var patch=Path.Combine(root,"x.lingua");Patcher.Build(ProjectAt(root),patch);SelfExtracting.Build(args[1],patch,args[2]);});

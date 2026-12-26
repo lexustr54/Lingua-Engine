@@ -15,7 +15,7 @@
         <Button Content="↗   Proje aç" Style="{StaticResource Nav}" Click="Open_Click"/>
         <Button Content="▣   Kaydet  Ctrl+S" Style="{StaticResource Nav}" Click="Save_Click"/>
       </StackPanel>
-      <StackPanel DockPanel.Dock="Bottom"><Border Background="#152C2B" CornerRadius="8" Padding="12"><StackPanel><TextBlock Text="●  Yerel çalışma" Foreground="#69DAC0" FontWeight="SemiBold"/><TextBlock Text="İnternet zorunlu değil" Style="{StaticResource Caption}" Margin="0,4,0,0"/></StackPanel></Border><TextBlock Text="Lingua Engine  •  0.1.0" Style="{StaticResource Caption}" Margin="5,12,0,0"/></StackPanel>
+      <StackPanel DockPanel.Dock="Bottom"><Border Background="#152C2B" CornerRadius="8" Padding="12"><StackPanel><TextBlock Text="●  Yerel çalışma" Foreground="#69DAC0" FontWeight="SemiBold"/><TextBlock Text="İnternet zorunlu değil" Style="{StaticResource Caption}" Margin="0,4,0,0"/></StackPanel></Border><TextBlock Text="Lingua Engine  •  0.2.0" Style="{StaticResource Caption}" Margin="5,12,0,0"/></StackPanel>
       <Border/>
     </DockPanel>
   </Border>
@@ -59,7 +59,7 @@
               <DockPanel Grid.Row="2" Margin="0,13,0,7"><Button DockPanel.Dock="Right" Content="Kopyala" Padding="8,4" Click="CopySource_Click"/><TextBlock Text="Türkçe çeviri" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/></DockPanel>
               <TextBox x:Name="TargetText" Grid.Row="3" TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" TextChanged="Target_Changed" IsEnabled="False"/>
               <StackPanel Grid.Row="4" Margin="0,10"><TextBlock x:Name="QaText" Text="Çeviri kontrolü" TextWrapping="Wrap" Style="{StaticResource Caption}"/><CheckBox x:Name="Reviewed" Content="Çeviri kontrol edildi" Click="Reviewed_Click" IsEnabled="False"/></StackPanel>
-              <UniformGrid Grid.Row="5" Columns="2"><Button Content="Yerel AI çevir" Click="TranslateOne_Click" Margin="0,0,4,0"/><Button Content="Onayla ve geç" Click="ApproveNext_Click" Style="{StaticResource Primary}" Margin="4,0,0,0"/></UniformGrid>
+              <UniformGrid Grid.Row="5" Columns="2"><Button Content="Otomatik çevir" Click="OfflineOne_Click" Margin="0,0,4,0"/><Button Content="Onayla ve geç" Click="ApproveNext_Click" Style="{StaticResource Primary}" Margin="4,0,0,0"/></UniformGrid>
             </Grid>
           </Border>
         </Grid>
@@ -85,6 +85,18 @@
       </StackPanel></ScrollViewer>
       <ScrollViewer x:Name="AiPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"><StackPanel MaxWidth="940" HorizontalAlignment="Left">
         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,0,0,12"><StackPanel><TextBlock Text="Çeviri hafızası" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="Aynı kaynak metnin güvenilir çevirisini tekrar kullan. Çelişen karşılıklar atlanır." Style="{StaticResource Caption}" Margin="0,6,0,12"/><StackPanel Orientation="Horizontal"><Button Content="Tekrarları doldur" Click="Memory_Click"/><Button Content="Hafızayı kaydet" Click="MemoryExport_Click" Margin="8,0,0,0"/><Button Content="Hafıza içe aktar" Click="MemoryImport_Click" Margin="8,0,0,0"/></StackPanel></StackPanel></Border>
+        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,0,0,12">
+          <StackPanel>
+            <TextBlock Text="Çevrimdışı otomatik çeviri" FontSize="18" FontWeight="SemiBold"/>
+            <TextBlock Text="İngilizce → Türkçe  •  Yerel CPU  •  API ve Ollama gerekmez" Foreground="#69DAC0" Margin="0,7,0,7" FontWeight="SemiBold"/>
+            <TextBlock Text="İlk model kurulumu internet gerektirir veya önceden indirilmiş bir .argosmodel dosyası kullanılabilir. Sonrasında tüm metinler bilgisayarında işlenir. Sonuçlar kontrol edilmesi gereken taslaklardır." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+            <TextBlock x:Name="OfflineStatus" Text="Model denetleniyor..." TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,10"/>
+            <WrapPanel Margin="0,0,0,12"><Button Content="Modeli indir ve kur" Click="OfflineInstall_Click" Margin="0,0,8,6"/><Button Content="Model dosyası seç" Click="OfflineImport_Click" Margin="0,0,8,6"/></WrapPanel>
+            <WrapPanel><Button Content="Seçili metni çevir" Click="OfflineOne_Click" Margin="0,0,8,6"/><Button Content="Tüm eksikleri çevir" Click="OfflineBatch_Click" Style="{StaticResource Primary}" Margin="0,0,8,6"/><Button Content="Durdur" Click="Cancel_Click" Margin="0,0,8,6"/></WrapPanel>
+            <ProgressBar x:Name="OfflineProgress" Height="6" Margin="0,12,0,0" Minimum="0" Maximum="100"/>
+            <TextBlock x:Name="OfflineReport" Text="Mevcut çeviriler toplu işlemde korunur." Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="20"><StackPanel><TextBlock Text="İsteğe bağlı Ollama" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="Yalnızca localhost:11434 üzerinden çalışır. Otomatik çeviri taslaktır, yer tutucuları kontrol et." Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,12"/><CheckBox x:Name="AllowAi" Content="Seçili metinlerin yerel Ollama modeline gönderilmesine izin ver"/><DockPanel Margin="0,10,0,8"><Button DockPanel.Dock="Right" Content="Modelleri getir" Click="Models_Click" Margin="8,0,0,0"/><ComboBox x:Name="ModelBox" IsEditable="True" Text="qwen3:4b"/></DockPanel><StackPanel Orientation="Horizontal"><Button Content="Seçili metni çevir" Click="TranslateOne_Click"/><Button Content="Eksik metinleri çevir" Click="TranslateBatch_Click" Margin="8,0,0,0"/><Button Content="Durdur" Click="Cancel_Click" Margin="8,0,0,0"/></StackPanel><TextBlock x:Name="AiReport" Text="Yapay zekâ kullanmak zorunlu değildir." Style="{StaticResource Caption}" Margin="0,12,0,0" TextWrapping="Wrap"/></StackPanel></Border>
       </StackPanel></ScrollViewer>
     </Grid>
