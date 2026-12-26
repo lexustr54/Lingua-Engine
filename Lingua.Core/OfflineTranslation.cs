@@ -21,7 +21,9 @@ public sealed class OfflineModel
     public bool IsReady {get {try{Validate(ModelPath);return true;}catch{return false;}}}
     private static void Validate(string root)
     {
-        if(!Directory.Exists(root)||!File.Exists(Path.Combine(root,"sentencepiece.model"))||!File.Exists(Path.Combine(root,"model","model.bin"))||!File.Exists(Path.Combine(root,"model","config.json")))throw new InvalidDataException("İngilizce–Türkçe modeli bulunamadı veya eksik.");
+        if(!Directory.Exists(root))throw new InvalidDataException("İngilizce–Türkçe modeli bulunamadı.");
+        // Older CTranslate2 packages need not include optional config.json.
+        foreach(var required in new[]{"sentencepiece.model","model/model.bin"})if(!File.Exists(Path.Combine(root,required)))throw new InvalidDataException("Modelde eksik dosya: "+required+"; bulunan: "+string.Join(", ",Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Take(24).Select(f=>Path.GetRelativePath(root,f))));
         var meta=Path.Combine(root,"metadata.json");if(!File.Exists(meta)||new FileInfo(meta).Length>1024*1024)throw new InvalidDataException("Model metadata dosyası geçersiz.");
         using var json=JsonDocument.Parse(File.ReadAllText(meta));var r=json.RootElement;
         if(r.GetProperty("from_code").GetString()!="en"||r.GetProperty("to_code").GetString()!="tr")throw new InvalidDataException("Bu paket İngilizce–Türkçe modeli değil.");
