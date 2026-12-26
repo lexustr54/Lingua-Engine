@@ -1,0 +1,58 @@
+using Lingua.Core;
+using System.Text;
+using System.Text.Json;
+using System.IO.Compression;
+int pass=0,fail=0;
+void Test(string name,Action run){try{run();Console.WriteLine("PASS "+name);pass++;}catch(Exception e){Console.WriteLine("FAIL "+name+" "+e);fail++;}}
+void Assert(bool value,string message="assertion failed"){if(!value)throw new Exception(message);}
+void Reject(Action a){try{a();}catch{return;}throw new Exception("expected rejection");}
+byte[] Bytes(string s)=>Encoding.UTF8.GetBytes(s);
+string Str(byte[] b)=>Encoding.UTF8.GetString(b);
+ParsedDocument Parse(string file,string text,ScanSettings? opt=null)=>Adapters.Parse(file,Bytes(text),opt??new());
+string Render(ParsedDocument d,string target)=>Str(d.Render(new Dictionary<string,string>{{d.Segments[0].Key,target}}));
+void Temp(Action<string> action){string dir=Path.Combine(Path.GetTempPath(),"lingua-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);try{action(dir);}finally{Directory.Delete(dir,true);}}
+void Fixture(string root){File.WriteAllText(Path.Combine(root,"lang.json"),"{\r\n  \"menu\": \"New Game\", \"name\": \"Hello, {player}!\", \"path\": \"abc.png\"\r\n}");}
+Project ProjectAt(string root){var p=Scanner.Scan(root,new()).Project;p.Name="Test";p.Entries.First(x=>x.Source=="New Game").Target="Yeni Oyun";p.Entries.First(x=>x.Source=="Hello, {player}!").Target="Merhaba, {player}!";return p;}
+if(args.Length==3&&args[0]=="--make-smoke-installer")
+{
+    Temp(root=>{Fixture(root);var patch=Path.Combine(root,"x.lingua");Patcher.Build(ProjectAt(root),patch);SelfExtracting.Build(args[1],patch,args[2]);});
+    return 0;
+}
+Test("RPG Maker event and database filtering",()=>{var d=Parse("www/data/Map001.json","""{"displayName":"Town","events":[{"pages":[{"list":[{"code":401,"parameters":["Hello!"]},{"code":355,"parameters":["Run script"]},{"code":102,"parameters":[["Yes","No"],0]}]}]}]}""");Assert(d.Segments.Select(x=>x.Original).SequenceEqual(new[]{"Town","Hello!","Yes","No"}));});
+Test("JSON preserves whitespace and escaped keys",()=>{var d=Parse("a.json","{\r\n \"a/b\": \"Hello\", \"id\": \"technical\"\r\n}");Assert(d.Segments.Count==1);Assert(d.Segments[0].Key=="$/a~1b");Assert(Render(d,"Türkçe")=="{\r\n \"a/b\": \"Türkçe\", \"id\": \"technical\"\r\n}");});
+Test("JSON unicode char offsets",()=>{var d=Parse("a.json","{\"α\":\"日本語\",\"b\":\"Goodbye\"}");Assert(d.Segments.Count==2);var b=Str(d.Render(new Dictionary<string,string>{{d.Segments[1].Key,"Hoşça kal"}}));Assert(JsonDocument.Parse(b).RootElement.GetProperty("b").GetString()=="Hoşça kal");});
+Test("JSON nested arrays",()=>{var d=Parse("a.json","{\"root\":[null,{\"name\":\"Hero\"},\"Sword\"]}");Assert(d.Segments[0].Key=="$/root/1/name");Assert(d.Segments[1].Key=="$/root/2");});
+Test("JSON duplicate key refuses",()=>Reject(()=>Parse("a.json","{\"name\":\"One\",\"name\":\"Two\"}")));
+Test("JSON malformed refuses",()=>Reject(()=>Parse("a.json","{\"name\":")));
+Test("CSV quoted commas and CRLF",()=>{var d=Parse("a.csv","key,en\r\nhero,\"Hello, hero!\"\r\n");Assert(Render(d,"Merhaba, kahraman!")=="key,en\r\nhero,\"Merhaba, kahraman!\"\r\n");});
+Test("CSV embedded quotes",()=>{var d=Parse("a.csv","key,en\n1,\"He said \"\"hello\"\"\"\n");Assert(d.Segments[0].Original=="He said \"hello\"");Assert(Render(d,"Dedi: \"merhaba\"").Contains("\"Dedi: \"\"merhaba\"\"\""));});
+Test("CSV multi-line",()=>{var d=Parse("a.csv","id,en\r\n1,\"First\nSecond\"\r\n");Assert(d.Segments[0].Original=="First\nSecond");});
+Test("CSV no recognized source column",()=>Reject(()=>Parse("a.csv","id,other\n1,Hello")));
+Test("CSV custom separator",()=>{var d=Parse("a.tsv","id\tenglish\n1\tHello");Assert(Render(d,"Merhaba")=="id\tenglish\n1\tMerhaba");});
+Test("INI key preservation",()=>{var d=Parse("a.ini","[Menu]\r\n  label = Settings\r\n");Assert(Render(d,"Ayarlar")=="[Menu]\r\n  label = Ayarlar\r\n");});
+Test("XML escapes text",()=>{var d=Parse("a.xml","<root><label>Gold &amp; silver</label></root>");Assert(d.Segments[0].Original=="Gold & silver");Assert(Render(d,"Altın & gümüş")=="<root><label>Altın &amp; gümüş</label></root>");});
+Test("XML rejects DTD",()=>Reject(()=>Parse("a.xml","<!DOCTYPE r SYSTEM 'http://localhost/evil'><r>test</r>")));
+Test("PO singular translation",()=>{var d=Parse("a.po","msgid \"Hello\"\nmsgstr \"\"\n");Assert(d.Segments.Count==1);Assert(Render(d,"Merhaba")=="msgid \"Hello\"\nmsgstr \"Merhaba\"\n");});
+Test("PO header and multiline",()=>{var d=Parse("a.po","msgid \"\"\nmsgstr \"\"\n\"Language: tr\\n\"\n\nmsgid \"\"\n\"Hello \"\n\"world\"\nmsgstr \"\"\n");Assert(d.Segments.Count==1&&d.Segments[0].Original=="Hello world");});
+Test("RenPy string translation preserves script",()=>{var d=Parse("a.rpy","label start:\n    e \"Do not edit\"\ntranslate turkish strings:\n    old \"New Game\"\n    new \"New Game\"\n");Assert(d.Segments.Count==1);Assert(Render(d,"Yeni Oyun").Contains("new \"Yeni Oyun\""));});
+Test("Plain text opt-in",()=>{Assert(Parse("a.txt","Hello").Segments.Count==0);Assert(Parse("a.txt","Hello",new(IncludePlainText:true)).Segments.Count==1);});
+Test("QA tokens multiplicity",()=>Assert(Qa.Check("Hello {name} {name} %s","Merhaba {name} %s").Length>0));
+Test("QA valid placeholders",()=>Assert(Qa.Check("Hello {name} <b>%d</b>","Merhaba {name} <b>%d</b>").Length==0));
+Test("UTF-8 BOM preserved",()=>{var d=Adapters.Parse("a.json",new byte[]{239,187,191}.Concat(Bytes("{\"text\":\"Hello\"}")).ToArray(),new());Assert(d.Render(new Dictionary<string,string>{{d.Segments[0].Key,"Türkçe"}}).Take(3).SequenceEqual(new byte[]{239,187,191}));});
+Test("legacy encoding rejects unsupported characters",()=>{var d=Adapters.Parse("a.ini",Bytes("name=Hello"),new(TextEncoding.Windows1252));Reject(()=>d.Render(new Dictionary<string,string>{{d.Segments[0].Key,"Türkçe Ğ"}}));});
+Test("Windows 1254 round-trip",()=>{var d=Adapters.Parse("a.ini",Bytes("name=Hello"),new(TextEncoding.Windows1254));byte[] bytes=d.Render(new Dictionary<string,string>{{d.Segments[0].Key,"Çağrı"}});Assert(TextCodec.Decode(bytes,TextEncoding.Windows1254).Text=="name=Çağrı");});
+Test("safe path traversal",()=>Temp(root=>{Reject(()=>Paths.Under(root,"../evil.json"));Reject(()=>Paths.Under(root,"C:/evil.json"));Reject(()=>Paths.Under(root,"x/../foo.json"));Reject(()=>Paths.Under(root,"CON.json"));Reject(()=>Paths.Under(root,"x/file.json:evil"));}));
+Test("scan detects containers",()=>Temp(root=>{Fixture(root);File.WriteAllBytes(Path.Combine(root,"sample.pak"),new byte[]{1,2});var r=Scanner.Scan(root,new());Assert(r.Containers.Count==1&&r.Project.Entries.Count==2);}));
+Test("patch only translation deltas",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);string package=Path.Combine(root,"translation.lingua");var manifest=Patcher.Build(p,package);Assert(manifest.Files.Count==1);using var z=ZipFile.OpenRead(package);Assert(z.Entries.Count==1);using var sr=new StreamReader(z.Entries[0].Open());var text=sr.ReadToEnd();Assert(!text.Contains("New Game")&&!text.Contains("Hello, {player}!"));}));
+Test("patch builds without changing source",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);var path=Path.Combine(root,"lang.json");var before=File.ReadAllBytes(path);Patcher.Build(p,Path.Combine(root,"x.lingua"));Assert(File.ReadAllBytes(path).SequenceEqual(before));}));
+Test("install + restore byte identical",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);var path=Path.Combine(root,"lang.json");var before=File.ReadAllBytes(path);var m=Patcher.Build(p,Path.Combine(root,"x.lingua"));var b=Patcher.Apply(root,m);Assert(File.ReadAllText(path).Contains("Yeni Oyun"));Patcher.Restore(root,b);Assert(File.ReadAllBytes(path).SequenceEqual(before));}));
+Test("wrong version refused",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);var m=Patcher.Build(p,Path.Combine(root,"x.lingua"));File.AppendAllText(Path.Combine(root,"lang.json")," ");var before=File.ReadAllBytes(Path.Combine(root,"lang.json"));Reject(()=>Patcher.Apply(root,m));Assert(File.ReadAllBytes(Path.Combine(root,"lang.json")).SequenceEqual(before));}));
+Test("edited target prevents restore",()=>Temp(root=>{Fixture(root);var m=Patcher.Build(ProjectAt(root),Path.Combine(root,"x.lingua"));var b=Patcher.Apply(root,m);File.AppendAllText(Path.Combine(root,"lang.json")," ");Reject(()=>Patcher.Restore(root,b));}));
+Test("placeholder stops build",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);p.Entries.First(e=>e.Source.Contains("{player}")).Target="Merhaba";Reject(()=>Patcher.Build(p,Path.Combine(root,"x.lingua")));}));
+Test("tampered patch target rejected",()=>Temp(root=>{Fixture(root);var m=Patcher.Build(ProjectAt(root),Path.Combine(root,"x.lingua"));m.Files[0].Edits[0]=m.Files[0].Edits[0] with {Target="Different"};Reject(()=>Patcher.Preview(root,m));}));
+Test("CSV roundtrip",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);var f=Path.Combine(root,"x.csv");Exchange.Export(p,f);var fresh=Scanner.Scan(root,new()).Project;var result=Exchange.Import(fresh,f);Assert(result.Updated==2);Assert(fresh.Entries.Any(e=>e.Target=="Yeni Oyun"));}));
+Test("translation memory skips ambiguity",()=>{var p=new Project{Entries=new(){new Entry{Source="Hello",Target="Merhaba"},new Entry{Source="Hello",Target="Selam"},new Entry{Source="Hello"}}};Assert(Exchange.Memory(p).Count==0);});
+Test("translation memory fills duplicate",()=>{var p=new Project{Entries=new(){new Entry{Source="Hello",Target="Merhaba"},new Entry{Source="Hello"}}};Assert(Exchange.ApplyMemory(p,Exchange.Memory(p))==1);});
+Test("self-extracting payload roundtrip",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);string pack=Path.Combine(root,"x.lingua"),templ=Path.Combine(root,"template.exe"),dest=Path.Combine(root,"patch.exe");Patcher.Build(p,pack);File.WriteAllBytes(templ,Bytes("MZ-demo"));SelfExtracting.Build(templ,pack,dest);using var s=File.OpenRead(dest);Assert(SelfExtracting.Extract(s).SequenceEqual(File.ReadAllBytes(pack)));}));
+Test("project persistence roundtrip",()=>Temp(root=>{Fixture(root);var p=ProjectAt(root);p.Entries[0].Reviewed=true;var path=Path.Combine(root,"example.linguaproject");DataIO.Save(path,p);var result=DataIO.Load<Project>(path);Assert(result.Entries.Count==p.Entries.Count);Assert(result.Entries[0].Reviewed);}));
+Console.WriteLine($"Results: {pass} passed, {fail} failed");return fail==0?0:1;

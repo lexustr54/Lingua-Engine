@@ -1,0 +1,9 @@
+msgid ""
+msgstr ""
+"Language: tr\n"
+
+msgid "Return to camp"
+msgstr ""
+
+msgid "Good evening"
+msgstr ""

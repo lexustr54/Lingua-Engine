@@ -1,0 +1,240 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Data;
+using System.Windows.Media;
+using Microsoft.Win32;
+using System.IO;
+using System.Diagnostics;
+using System.ComponentModel;
+using Lingua.Core;
+
+namespace Lingua.Studio;
+
+public partial class MainWindow : Window
+{
+    private Project project=new();
+    private string? projectPath;
+    private string? lastPackage;
+    private ICollectionView? view;
+    private Entry? selected;
+    private bool loading,dirty,ready,busy;
+    private CancellationTokenSource? cancel;
+    private readonly LocalTranslator translator=new();
+    private readonly System.Windows.Threading.DispatcherTimer statsTimer=new(){Interval=TimeSpan.FromMilliseconds(300)};
+    private readonly string storage=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"LinguaEngine");
+    public MainWindow()
+    {
+        InitializeComponent();
+        EncodingBox.ItemsSource=Enum.GetValues<TextEncoding>();EncodingBox.SelectedItem=TextEncoding.Auto;
+        statsTimer.Tick+=(_,_)=>{statsTimer.Stop();UpdateStats();};
+        CommandBindings.Add(new CommandBinding(ApplicationCommands.Save,(_,_)=>Save_Click(this,new RoutedEventArgs())));
+        InputBindings.Add(new KeyBinding(ApplicationCommands.Save,Key.S,ModifierKeys.Control));
+        ready=true;BindProject(new(),null);Show(StudioPage,"Çeviri stüdyosu",StudioNav);
+    }
+    private void Show(FrameworkElement p,string name,Button nav)
+    {
+        foreach(var page in new FrameworkElement[]{StudioPage,ProjectPage,PatchPage,AiPage})page.Visibility=page==p?Visibility.Visible:Visibility.Collapsed;
+        foreach(var b in new[]{StudioNav,ProjectNav,PatchNav,AiNav})
+        {b.Background=b==nav?new SolidColorBrush(Color.FromRgb(36,68,69)):Brushes.Transparent;b.BorderBrush=b==nav?new SolidColorBrush(Color.FromRgb(61,101,100)):Brushes.Transparent;}
+        PageTitle.Text=name;
+    }
+    private void ShowStudio_Click(object s,RoutedEventArgs e)=>Show(StudioPage,"Çeviri stüdyosu",StudioNav);
+    private void ShowProject_Click(object s,RoutedEventArgs e)=>Show(ProjectPage,"Proje ve tarama",ProjectNav);
+    private void ShowPatch_Click(object s,RoutedEventArgs e)=>Show(PatchPage,"Yama merkezi",PatchNav);
+    private void ShowAi_Click(object s,RoutedEventArgs e)=>Show(AiPage,"Çeviri yardımı",AiNav);
+    private void Status(string message)=>StatusText.Text=message;
+    private void Fail(Exception ex)
+    {Status("İşlem tamamlanmadı: "+ex.Message);MessageBox.Show(this,ex.Message,"Lingua Engine",MessageBoxButton.OK,MessageBoxImage.Error);}
+    private bool Ask(string msg,string title="Lingua Engine")=>MessageBox.Show(this,msg,title,MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
+    private bool CanChange()=>!dirty||Ask("Kaydedilmemiş çeviri değişiklikleri var. Kaydetmeden devam edilsin mi?");
+    private void BindProject(Project p,string? path)
+    {
+        loading=true;project=p;projectPath=path;lastPackage=null;dirty=false;selected=null;
+        NameText.Text=p.Name;AuthorText.Text=p.Author;RootText.Text=p.Root;EncodingBox.SelectedItem=p.Settings.Encoding;PlainBox.IsChecked=p.Settings.IncludePlainText;TechnicalBox.IsChecked=p.Settings.IncludeTechnical;ColumnsText.Text=p.Settings.CsvColumns;
+        EntriesGrid.ItemsSource=p.Entries;view=CollectionViewSource.GetDefaultView(p.Entries);view.Filter=Filter;
+        FileFilter.ItemsSource=new[]{"Tüm dosyalar"}.Concat(p.Files.Select(f=>f.Path)).ToList();FileFilter.SelectedIndex=0;StatusFilter.SelectedIndex=0;Search.Text="";
+        ResetEditor();loading=false;UpdateStats();RefreshFilter();
+        ProjectSubtitle.Text=p.Entries.Count==0?"Bir oyun klasörü seçerek başla.":$"{p.Name}  •  {p.Files.Count:N0} dosya  •  Türkçe";
+        if(p.Entries.Count>0)SelectEntry(p.Entries[0]);
+    }
+    private void ResetEditor()
+    { loading=true;SourceText.Text="";TargetText.Text="";TargetText.IsEnabled=false;Reviewed.IsEnabled=false;Reviewed.IsChecked=false;ContextText.Text="Metin seç";QaText.Text="Çeviri kontrolü";loading=false; }
+    private void Grid_SelectionChanged(object s,SelectionChangedEventArgs e)
+    {
+        if(loading)return;
+        selected=EntriesGrid.SelectedItem as Entry;
+        if(selected==null){ResetEditor();return;}
+        ShowSelected();
+    }
+    private void ShowSelected()
+    {
+        if(selected==null)return;
+        loading=true;SourceText.Text=selected.Source;TargetText.Text=selected.Target;Reviewed.IsChecked=selected.Reviewed;TargetText.IsEnabled=!busy;Reviewed.IsEnabled=!busy;ContextText.Text=selected.File+"  ·  "+selected.Context;loading=false;UpdateQa();
+    }
+    private void Target_Changed(object s,TextChangedEventArgs e)
+    {
+        if(loading||busy||selected==null)return;
+        selected.Target=TargetText.Text;Reviewed.IsChecked=selected.Reviewed;dirty=true;UpdateQa();ScheduleStats();
+    }
+    private void Reviewed_Click(object s,RoutedEventArgs e)
+    {
+        if(selected==null)return;
+        if(Reviewed.IsChecked==true&&(selected.Target.Length==0||selected.Issues.Length>0)){Reviewed.IsChecked=false;Status("Onaylamak için çeviri ve temiz kontrol gerekli.");return;}
+        selected.Reviewed=Reviewed.IsChecked==true;dirty=true;ScheduleStats();
+    }
+    private void UpdateQa()
+    {
+        if(selected==null)return;
+        QaText.Text=selected.Target.Length==0?"○  Henüz çevrilmedi":selected.Issues.Length==0?"✓  Biçim kontrolü başarılı":"⚠  "+selected.Issues;
+        QaText.Foreground=new SolidColorBrush(selected.Issues.Length>0?Color.FromRgb(245,190,117):Color.FromRgb(105,218,192));
+    }
+    private void ScheduleStats(){statsTimer.Stop();statsTimer.Start();}
+    private void UpdateStats()
+    {
+        var all=project.Entries;int done=0,reviewed=0,issues=0;
+        foreach(var entry in all){if(entry.Target.Length>0){done++;if(entry.Issues.Length>0)issues++;}if(entry.Reviewed)reviewed++;}
+        double percent=all.Count==0?0:100.0*done/all.Count;
+        Progress.Value=percent;ProgressText.Text=$"{percent:F0}%";TotalText.Text=all.Count.ToString("N0");ApprovedText.Text=reviewed.ToString("N0");IssueText.Text=issues.ToString("N0");
+    }
+    private bool Filter(object item)
+    {
+        if(item is not Entry e)return false;
+        var file=FileFilter.SelectedItem as string;if(file!=null&&file!="Tüm dosyalar"&&e.File!=file)return false;
+        var state=(StatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();if(state!=null&&state!="Tüm durumlar"&&e.Status!=state)return false;
+        var s=Search.Text.Trim();return s.Length==0||new[]{e.Source,e.Target,e.File,e.Context,e.Key}.Any(v=>v.Contains(s,StringComparison.CurrentCultureIgnoreCase));
+    }
+    private void Filter_Changed(object s,RoutedEventArgs e){if(ready&&!loading)RefreshFilter();}
+    private void RefreshFilter(){view?.Refresh();ShownText.Text=$"{view?.Cast<object>().Count()??0:N0} gösterilen metin";}
+    private void SelectEntry(Entry e){EntriesGrid.SelectedItem=e;EntriesGrid.ScrollIntoView(e);}
+    private void Next_Click(object s,RoutedEventArgs e)
+    {
+        if(project.Entries.Count==0)return;
+        var list=view?.Cast<Entry>().ToList()??new();int i=selected==null?-1:list.IndexOf(selected);
+        var next=list.Skip(i+1).Concat(list.Take(Math.Max(0,i+1))).FirstOrDefault(x=>x.Target.Length==0);
+        if(next!=null)SelectEntry(next);else Status("Bu görünümde eksik metin kalmadı.");
+    }
+    private void CopySource_Click(object s,RoutedEventArgs e){if(busy||selected==null)return;TargetText.Text=selected.Source;}
+    private void ApproveNext_Click(object s,RoutedEventArgs e){if(busy||selected==null)return;if(selected.Target.Length==0||selected.Issues.Length>0){Status("Önce çeviriyi ve biçim uyarılarını kontrol et.");return;}selected.Reviewed=true;Reviewed.IsChecked=true;dirty=true;ScheduleStats();Next_Click(s,e);}
+    private void New_Click(object s,RoutedEventArgs e){if(busy||!CanChange())return;BindProject(new(),null);ShowProject_Click(s,e);}
+    private void Open_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||!CanChange())return;var dlg=new OpenFileDialog{Filter="Lingua projesi|*.linguaproject",Title="Proje aç"};if(dlg.ShowDialog(this)!=true)return;
+        try{var p=DataIO.Load<Project>(dlg.FileName);if(p.Version!=1||p.Entries==null||p.Files==null||p.Settings==null||p.Entries.Count>Scanner.EntryLimit)throw new InvalidDataException("Proje biçimi desteklenmiyor.");BindProject(p,dlg.FileName);ShowStudio_Click(s,e);Status("Proje açıldı.");}catch(Exception ex){Fail(ex);}
+    }
+    private void ReadMetadata(){project.Name=string.IsNullOrWhiteSpace(NameText.Text)?"Türkçe yama":NameText.Text.Trim();project.Author=AuthorText.Text.Trim();}
+    private void Save_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;
+        ReadMetadata();if(projectPath==null){var dlg=new SaveFileDialog{Filter="Lingua projesi|*.linguaproject",FileName=SafeName(project.Name)+".linguaproject"};if(dlg.ShowDialog(this)!=true)return;projectPath=dlg.FileName;}
+        try{DataIO.Save(projectPath,project);dirty=false;Status("Proje kaydedildi: "+projectPath);}catch(Exception ex){Fail(ex);}
+    }
+    private static string SafeName(string name)=>string.Concat(name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
+    private string? Folder(string title,string? initial=null)
+    {var d=new OpenFolderDialog{Title=title,InitialDirectory=Directory.Exists(initial)?initial:null};return d.ShowDialog(this)==true?d.FolderName:null;}
+    private void ChooseFolder_Click(object s,RoutedEventArgs e){if(busy)return;var root=Folder("Oyun klasörünü seç",RootText.Text);if(root!=null){RootText.Text=root;NameText.Text=new DirectoryInfo(root).Name;}}
+    private void Demo_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||!CanChange())return;
+        try{var root=Path.Combine(storage,"Demo-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff"));Directory.CreateDirectory(Path.Combine(root,"localization"));File.WriteAllText(Path.Combine(root,"localization","en.json"),"""
+        {
+          "menu": {"newGame":"New Game","continue":"Continue","settings":"Settings","exit":"Exit"},
+          "dialogue": ["Welcome, {player}!","The moon is rising.","Find %d crystals.","We should go now.\nStay close."],
+          "quests": {"title":"A quiet morning","description":"Talk to the keeper."},
+          "texture":"ui/menu.png"
+        }
+        """);File.WriteAllText(Path.Combine(root,"localization","dialog.csv"),"key,en\r\na01,Good morning!\r\na02,\"Wait, {player}!\"\r\na03,Open the gate.\r\n");RootText.Text=root;NameText.Text="Lingua Demo";Scan_Click(s,e);}
+        catch(Exception ex){Fail(ex);}
+    }
+    private void Begin(){busy=true;cancel=new();ScanButton.IsEnabled=false;EntriesGrid.IsEnabled=false;TargetText.IsEnabled=false;Reviewed.IsEnabled=false;Mouse.OverrideCursor=Cursors.Wait;}
+    private void End(){busy=false;cancel?.Dispose();cancel=null;ScanButton.IsEnabled=true;EntriesGrid.IsEnabled=true;TargetText.IsEnabled=selected!=null;Reviewed.IsEnabled=selected!=null;Mouse.OverrideCursor=null;}
+    private void Cancel_Click(object s,RoutedEventArgs e){cancel?.Cancel();Status("İptal isteniyor…");}
+    private async void Scan_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;if(!Directory.Exists(RootText.Text)){Status("Önce oyun klasörünü seç.");return;}
+        if(dirty&&!Ask("Yeniden tarama mevcut eşleşen çevirileri korur. Devam edilsin mi?"))return;
+        string root=RootText.Text,name=NameText.Text,author=AuthorText.Text;var settings=new ScanSettings((TextEncoding)(EncodingBox.SelectedItem??TextEncoding.Auto),PlainBox.IsChecked==true,TechnicalBox.IsChecked==true,ColumnsText.Text);
+        var old=project;var oldPath=projectPath;Begin();
+        try
+        {
+            var progress=new System.Progress<string>(x=>Status("Taranıyor: "+x));
+            var report=await Task.Run(()=>Scanner.Scan(root,settings,cancel!.Token,progress));
+            report.Project.Name=name;report.Project.Author=author;
+            if(old.Root.Equals(root,StringComparison.OrdinalIgnoreCase))
+            {
+                var existing=old.Entries.ToDictionary(x=>(x.File,x.Key,x.Source));
+                foreach(var item in report.Project.Entries)if(existing.TryGetValue((item.File,item.Key,item.Source),out var prev)&&prev.Target.Length>0){item.Target=prev.Target;item.Reviewed=prev.Reviewed;}
+            }
+            BindProject(report.Project,old.Root.Equals(root,StringComparison.OrdinalIgnoreCase)?oldPath:null);dirty=true;
+            ReportText.Text=$"{report.Project.Entries.Count:N0} metin · {report.Project.Files.Count:N0} dosya\n\nDOSYALAR\n"+string.Join("\n",report.Project.Files.Select(f=>$"{f.Path} · {f.Adapter} · {f.EntryCount}"))+"\n\nATLANAN / UYARILAR\n"+(report.Notes.Count==0?"Yok":string.Join("\n",report.Notes))+"\n\nPAKETLER (ayrı çıkarma aracı gerekir)\n"+(report.Containers.Count==0?"Yok":string.Join("\n",report.Containers));
+            Status($"Tarama tamamlandı: {project.Entries.Count:N0} metin. {report.Containers.Count} kapalı paket tespit edildi.");
+            if(project.Entries.Count>0)ShowStudio_Click(s,e);
+        }catch(OperationCanceledException){Status("Tarama iptal edildi.");}catch(Exception ex){Fail(ex);}finally{End();}
+    }
+    private void Export_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||project.Entries.Count==0)return;var d=new SaveFileDialog{Filter="CSV çalışma tablosu|*.csv",FileName=SafeName(project.Name)+".csv"};if(d.ShowDialog(this)!=true)return;
+        try{Exchange.Export(project,d.FileName);Status("CSV kaydedildi.");}catch(Exception ex){Fail(ex);}
+    }
+    private void Import_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||project.Entries.Count==0)return;var d=new OpenFileDialog{Filter="CSV çalışma tablosu|*.csv"};if(d.ShowDialog(this)!=true)return;
+        try{bool overwrite=Ask("Mevcut çevirilerin üzerine yazılsın mı? Hayır: yalnızca boş alanlar doldurulur.");var result=Exchange.Import(project,d.FileName,overwrite);dirty=true;RefreshFilter();ShowSelected();UpdateStats();Status($"{result.Updated} güncellendi · {result.Skipped} atlandı.");}catch(Exception ex){Fail(ex);}
+    }
+    private async void Build_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;if(project.Entries.Count==0){Status("Önce bir proje tara.");return;}ReadMetadata();
+        int invalid=project.Entries.Count(x=>x.Target.Length>0&&x.Issues.Length>0&&(!(OnlyReviewed.IsChecked==true)||x.Reviewed));
+        if(invalid>0){Status($"{invalid} çeviride biçim uyarısı var.");StatusFilter.SelectedIndex=4;ShowStudio_Click(s,e);MessageBox.Show(this,"Yama oluşturulmadı. Yer tutucu ve biçim uyarılarını düzelt veya yalnızca onaylı çevirileri dahil et.");return;}
+        var d=new SaveFileDialog{Filter="Lingua yama paketi|*.lingua",FileName=SafeName(project.Name)+"-TR.lingua"};if(d.ShowDialog(this)!=true)return;
+        bool only=OnlyReviewed.IsChecked==true;Begin();
+        try{var manifest=await Task.Run(()=>Patcher.Build(project,d.FileName,only));lastPackage=d.FileName;PatchReport.Text=$"Yama hazır: {manifest.Name}\n{manifest.Files.Count} dosya · {manifest.Files.Sum(f=>f.Edits.Count)} çeviri\n{lastPackage}";ShowPatch_Click(s,e);Status("Yama oluşturuldu. Oyun dosyalarına dokunulmadı.");}
+        catch(Exception ex){Fail(ex);}finally{End();}
+    }
+    private string? Package()
+    {var d=new OpenFileDialog{Filter="Lingua yama paketi|*.lingua",InitialDirectory=lastPackage!=null?Path.GetDirectoryName(lastPackage):null};return d.ShowDialog(this)==true?d.FileName:null;}
+    private async void Verify_Click(object s,RoutedEventArgs e)=>await Install(false);
+    private async void Install_Click(object s,RoutedEventArgs e)=>await Install(true);
+    private async Task Install(bool apply)
+    {
+        if(busy)return;string? pack=Package();if(pack==null)return;string? root=Folder("Hedef oyun klasörü",project.Root);if(root==null)return;
+        Begin();
+        try
+        {
+            var m=await Task.Run(()=>Patcher.Read(pack));var plan=await Task.Run(()=>Patcher.Preview(root,m));
+            PatchReport.Text=$"Doğrulandı: {m.Name}\n{plan.Files.Count} dosya · {m.Files.Sum(f=>f.Edits.Count)} metin\n"+string.Join("\n",plan.Files.Select(f=>f.Path));
+            if(apply&&Ask($"'{m.Name}' yamasını şu klasöre kur?\n{root}\n\n{plan.Files.Count} dosya değişecek. Özgün dosyalar yedeklenecek.")){var backup=await Task.Run(()=>Patcher.Apply(root,m));PatchReport.Text+="\n\nKuruldu. Yedek: "+backup;Status("Yama kuruldu.");}
+            else Status("Ön doğrulama başarılı. Dosyalar değiştirilmedi.");
+        }catch(Exception ex){Fail(ex);}finally{End();}
+    }
+    private async void Restore_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;string? root=Folder("Oyun klasörü",project.Root);if(root==null)return;var d=new OpenFileDialog{Filter="Lingua yedeği|*.linguabackup",InitialDirectory=Path.Combine(root,".lingua-backups")};if(d.ShowDialog(this)!=true)return;
+        Begin();try{var m=await Task.Run(()=>Patcher.InspectBackup(d.FileName));if(!Ask($"{m.Name} yamasının {m.Files.Count} dosyası geri yüklensin mi?"))return;await Task.Run(()=>Patcher.Restore(root,d.FileName));Status("Orijinal dosyalar geri yüklendi. Yedek saklandı.");PatchReport.Text="Geri yükleme tamamlandı.";}catch(Exception ex){Fail(ex);}finally{End();}
+    }
+    private void Memory_Click(object s,RoutedEventArgs e){if(busy)return;int n=Exchange.ApplyMemory(project,Exchange.Memory(project));dirty|=n>0;RefreshFilter();ShowSelected();UpdateStats();Status($"{n} tekrar çevirisi dolduruldu.");}
+    private void MemoryExport_Click(object s,RoutedEventArgs e)
+    {if(busy)return;var d=new SaveFileDialog{Filter="Çeviri hafızası|*.linguamemory",FileName="turkish.linguamemory"};if(d.ShowDialog(this)==true)try{DataIO.Save(d.FileName,Exchange.Memory(project));Status("Hafıza kaydedildi.");}catch(Exception ex){Fail(ex);}}
+    private void MemoryImport_Click(object s,RoutedEventArgs e)
+    {if(busy)return;var d=new OpenFileDialog{Filter="Çeviri hafızası|*.linguamemory"};if(d.ShowDialog(this)==true)try{int n=Exchange.ApplyMemory(project,DataIO.Load<Dictionary<string,string>>(d.FileName));dirty|=n>0;RefreshFilter();ShowSelected();UpdateStats();Status($"{n} çeviri aktarıldı.");}catch(Exception ex){Fail(ex);}}
+    private bool WantAi(){if(AllowAi.IsChecked!=true){ShowAi_Click(this,new());Status("Önce yerel Ollama iznini aç.");return false;}translator.Model=ModelBox.Text;return true;}
+    private async void Models_Click(object s,RoutedEventArgs e)
+    {if(busy||!WantAi())return;Begin();try{var models=await translator.Models(cancel!.Token);ModelBox.ItemsSource=models;if(models.Length>0)ModelBox.SelectedIndex=0;AiReport.Text=$"{models.Length} yerel model bulundu.";}catch(Exception ex){Fail(ex);}finally{End();}}
+    private async void TranslateOne_Click(object s,RoutedEventArgs e)
+    {if(busy||selected==null||!WantAi())return;var item=selected;if(item.Target.Length>0&&!Ask("Mevcut çeviri yerel model taslağıyla değiştirilsin mi?"))return;Begin();try{item.Target=await translator.Translate(item.Source,cancel!.Token);dirty=true;ShowSelected();UpdateStats();Status("Taslak hazır. Çeviriyi kontrol et.");}catch(OperationCanceledException){Status("Çeviri iptal edildi.");}catch(Exception ex){Fail(ex);}finally{End();}}
+    private async void TranslateBatch_Click(object s,RoutedEventArgs e)
+    {
+        if(busy||!WantAi())return;var items=project.Entries.Where(x=>x.Target.Length==0).ToList();if(items.Count==0){Status("Eksik çeviri yok.");return;}
+        if(!Ask($"{items.Count} metin sırayla yerel Ollama modeline gönderilsin mi? İstediğin zaman durdurabilirsin."))return;
+        Begin();int done=0;try{var memory=Exchange.Memory(project);foreach(var item in items){cancel!.Token.ThrowIfCancellationRequested();if(memory.TryGetValue(item.Source,out var t))item.Target=t;else{item.Target=await translator.Translate(item.Source,cancel.Token);if(item.Issues.Length==0&&item.Target.Length>0)memory[item.Source]=item.Target;}done++;dirty=true;AiReport.Text=$"{done:N0}/{items.Count:N0} taslak • {item.File}";Status(AiReport.Text);if(done%20==0)UpdateStats();}}catch(OperationCanceledException){Status($"Durduruldu: {done} taslak saklandı.");}catch(Exception ex){Fail(ex);}finally{ShowSelected();UpdateStats();RefreshFilter();End();}
+    }
+    private async void MakeInstaller_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;string? pack=lastPackage!=null&&File.Exists(lastPackage)?lastPackage:Package();if(pack==null)return;
+        var runner=Path.Combine(AppContext.BaseDirectory,"PatchRunner","LinguaPatchRunner.exe");
+        if(!File.Exists(runner)){MessageBox.Show(this,"Yama EXE şablonu bulunamadı. BUILD_WINDOWS.bat ile hem stüdyoyu hem kurucuyu derle.");return;}
+        var d=new SaveFileDialog{Filter="Windows yama kurucu|*.exe",FileName=SafeName(Path.GetFileNameWithoutExtension(pack))+"-Setup.exe"};if(d.ShowDialog(this)!=true)return;
+        Begin();try{await Task.Run(()=>SelfExtracting.Build(runner,pack,d.FileName));Status("Yama EXE'si hazır.");PatchReport.Text="Kurulum EXE'si: "+d.FileName+"\nİmzasız programlarda Windows SmartScreen uyarısı görülebilir.";}catch(Exception ex){Fail(ex);}finally{End();}
+    }
+    private void Window_Closing(object? s,CancelEventArgs e){if(busy){e.Cancel=true;cancel?.Cancel();Status("Önce çalışan işlem bitmeli.");return;}if(!CanChange())e.Cancel=true;}
+}

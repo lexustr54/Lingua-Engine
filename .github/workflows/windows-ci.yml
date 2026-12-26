@@ -1,0 +1,69 @@
+name: Windows build and validation
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lingua-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Core tests
+        shell: pwsh
+        run: |
+          dotnet run --project Lingua.Tests/Lingua.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish Windows x64 studio
+        shell: pwsh
+        run: |
+          dotnet publish Lingua.Studio/Lingua.Studio.csproj -c Release -r win-x64 --self-contained true -o portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish standalone yama runner
+        shell: pwsh
+        run: |
+          dotnet publish Lingua.PatchRunner/Lingua.PatchRunner.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o portable/PatchRunner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate generated patch executable
+        shell: pwsh
+        run: |
+          $template = (Resolve-Path 'portable/PatchRunner/LinguaPatchRunner.exe').Path
+          $output = Join-Path $env:RUNNER_TEMP 'LinguaYamaSmoke.exe'
+          dotnet run --project Lingua.Tests/Lingua.Tests.csproj -c Release -- --make-smoke-installer "$template" "$output"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Start-Process -FilePath $output -ArgumentList '--validate-only' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Generated patch EXE returned $($result.ExitCode)" }
+          Write-Host 'Generated patch EXE launched and validated its embedded package.'
+      - name: WPF window load smoke test
+        shell: pwsh
+        run: |
+          $app = (Resolve-Path 'portable/Lingua.exe').Path
+          $result = Start-Process -FilePath $app -ArgumentList '--smoke-test' -Wait -PassThru
+          if (Test-Path 'portable/smoke-error.txt') {
+            Get-Content 'portable/smoke-error.txt'
+            throw 'WPF smoke test failed.'
+          }
+          if ($result.ExitCode -ne 0) { throw "Studio returned $($result.ExitCode)" }
+          Write-Host 'Real WPF main window and templates loaded.'
+      - name: Prepare portable artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path portable/licenses -Force | Out-Null
+          Copy-Item licenses/runtime/*.txt portable/licenses/
+          Copy-Item README.md portable/README.md
+          Copy-Item examples portable/examples -Recurse
+          Get-ChildItem portable -File -Recurse | Where-Object Name -like '*.exe' | Get-FileHash -Algorithm SHA256 | Format-Table
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lingua-Engine-v0.1.0-Windows-x64
+          path: portable/
+          if-no-files-found: error
+          retention-days: 14

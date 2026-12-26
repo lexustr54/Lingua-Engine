@@ -1,0 +1,4 @@
+key,en
+greeting,Good morning!
+quest,"Hello, {player}."
+warning,Watch out!

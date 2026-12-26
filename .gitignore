@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+portable/
+dist/
+*.linguaproject
+*.linguabackup
+*.linguamemory
+*.lingua

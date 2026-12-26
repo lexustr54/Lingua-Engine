@@ -1,0 +1,5 @@
+{
+  "menu": {"newGame": "New Game", "continue": "Continue", "options": "Options"},
+  "dialogue": ["Welcome, {player}!", "Find %d crystals.", "Stay here.\nI'll be back."],
+  "path": "ui/menu.png"
+}
