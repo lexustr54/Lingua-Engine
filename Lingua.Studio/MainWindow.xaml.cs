@@ -216,13 +216,21 @@ public partial class MainWindow : Window
         if(busy||project.Entries.Count==0)return;var d=new OpenFileDialog{Filter="CSV çalışma tablosu|*.csv"};if(d.ShowDialog(this)!=true)return;
         try{bool overwrite=Ask("Mevcut çevirilerin üzerine yazılsın mı? Hayır: yalnızca boş alanlar doldurulur.");var result=Exchange.Import(project,d.FileName,overwrite);dirty=true;RefreshFilter();ShowSelected();UpdateStats();Status($"{result.Updated} güncellendi · {result.Skipped} atlandı.");}catch(Exception ex){Fail(ex);}
     }
+    private bool ConfirmPatchContents(out bool only)
+    {
+        only=OnlyReviewed.IsChecked==true;
+        if(project.Entries.Count==0){Status("Önce bir proje tara.");return false;}
+        ReadMetadata();
+        var summary=Patcher.Summarize(project,only);
+        if(summary.Invalid>0){Status($"{summary.Invalid} çeviride biçim uyarısı var.");StatusFilter.SelectedIndex=4;Show(StudioPage,"Çeviri stüdyosu",StudioNav);MessageBox.Show(this,"Yama oluşturulmadı. Yer tutucu ve biçim uyarılarını düzelt.");return false;}
+        if(summary.Changed==0){MessageBox.Show(this,"Yamaya eklenecek farklı çeviri yok. Yalnızca onaylı seçeneğini ve çeviri durumunu kontrol et.");return false;}
+        return Ask($"Güncel proje: {project.Name}\n\nYamaya eklenecek: {summary.Changed:N0} metin • {summary.Files:N0} dosya\nEksik: {summary.Missing:N0}\nAynı / zaten mevcut: {summary.Unchanged:N0}\nOnay filtresi nedeniyle dışarıda: {summary.ExcludedUnreviewed:N0}\n\nSeçim: "+(only?"Yalnızca onaylı metinler.":"Onaylı ve biçim kontrolünden geçen onaysız taslaklar.")+"\n\nBu içerikle yeni yama oluşturulsun mu?");
+    }
     private async void Build_Click(object s,RoutedEventArgs e)
     {
-        if(busy)return;if(project.Entries.Count==0){Status("Önce bir proje tara.");return;}ReadMetadata();
-        int invalid=project.Entries.Count(x=>x.Target.Length>0&&x.Issues.Length>0&&(!(OnlyReviewed.IsChecked==true)||x.Reviewed));
-        if(invalid>0){Status($"{invalid} çeviride biçim uyarısı var.");StatusFilter.SelectedIndex=4;ShowStudio_Click(s,e);MessageBox.Show(this,"Yama oluşturulmadı. Yer tutucu ve biçim uyarılarını düzelt veya yalnızca onaylı çevirileri dahil et.");return;}
+        if(busy||!ConfirmPatchContents(out bool only))return;
         var d=new SaveFileDialog{Filter="Lingua yama paketi|*.lingua",FileName=SafeName(project.Name)+"-TR.lingua"};if(d.ShowDialog(this)!=true)return;
-        bool only=OnlyReviewed.IsChecked==true;Begin();
+        Begin();Status("Güncel projeden yama oluşturuluyor…");
         try{var manifest=await Task.Run(()=>Patcher.Build(project,d.FileName,only));lastPackage=d.FileName;PatchReport.Text=$"Yama hazır: {manifest.Name}\n{manifest.Files.Count} dosya · {manifest.Files.Sum(f=>f.Edits.Count)} çeviri\n{lastPackage}";ShowPatch_Click(s,e);Status("Yama oluşturuldu. Oyun dosyalarına dokunulmadı.");}
         catch(Exception ex){Fail(ex);}finally{End();}
     }
@@ -380,13 +388,37 @@ public partial class MainWindow : Window
         if(!Ask($"{items.Count} metin sırayla yerel Ollama modeline gönderilsin mi? İstediğin zaman durdurabilirsin."))return;
         Begin();int done=0;try{var memory=Exchange.Memory(project);foreach(var item in items){cancel!.Token.ThrowIfCancellationRequested();if(memory.TryGetValue(item.Source,out var t))item.Target=t;else{item.Target=await translator.Translate(item.Source,cancel.Token);if(item.Issues.Length==0&&item.Target.Length>0)memory[item.Source]=item.Target;}done++;dirty=true;AiReport.Text=$"{done:N0}/{items.Count:N0} taslak • {item.File}";Status(AiReport.Text);if(done%20==0)UpdateStats();}}catch(OperationCanceledException){Status($"Durduruldu: {done} taslak saklandı.");}catch(Exception ex){Fail(ex);}finally{ShowSelected();UpdateStats();RefreshFilter();End();}
     }
+    private string? InstallerTemplate()
+    {
+        var runner=Path.Combine(AppContext.BaseDirectory,"PatchRunner","LinguaPatchRunner.exe");
+        if(File.Exists(runner))return runner;
+        MessageBox.Show(this,"Yama EXE şablonu bulunamadı. Tam Windows ZIP paketini çıkar.");return null;
+    }
     private async void MakeInstaller_Click(object s,RoutedEventArgs e)
     {
-        if(busy)return;string? pack=lastPackage!=null&&File.Exists(lastPackage)?lastPackage:Package();if(pack==null)return;
-        var runner=Path.Combine(AppContext.BaseDirectory,"PatchRunner","LinguaPatchRunner.exe");
-        if(!File.Exists(runner)){MessageBox.Show(this,"Yama EXE şablonu bulunamadı. BUILD_WINDOWS.bat ile hem stüdyoyu hem kurucuyu derle.");return;}
-        var d=new SaveFileDialog{Filter="Windows yama kurucu|*.exe",FileName=SafeName(Path.GetFileNameWithoutExtension(pack))+"-Setup.exe"};if(d.ShowDialog(this)!=true)return;
-        Begin();try{await Task.Run(()=>SelfExtracting.Build(runner,pack,d.FileName));Status("Yama EXE'si hazır.");PatchReport.Text="Kurulum EXE'si: "+d.FileName+"\nİmzasız programlarda Windows SmartScreen uyarısı görülebilir.";}catch(Exception ex){Fail(ex);}finally{End();}
+        if(busy||!ConfirmPatchContents(out bool only))return;
+        var runner=InstallerTemplate();if(runner==null)return;
+        var d=new SaveFileDialog{Filter="Windows yama kurucu|*.exe",FileName=SafeName(project.Name)+"-TR-Setup.exe"};if(d.ShowDialog(this)!=true)return;
+        Begin();Status("Güncel projeden yeni yama EXE'si oluşturuluyor…");
+        try
+        {
+            // Do not reuse lastPackage: it may represent only one earlier translation.
+            var manifest=await Task.Run(()=>SelfExtracting.BuildFromProject(runner,project,d.FileName,only));
+            PatchReport.Text=$"Kurulum EXE'si hazır: {manifest.Name}\n{manifest.Files.Count:N0} dosya · {manifest.Files.Sum(f=>f.Edits.Count):N0} metin\n{d.FileName}\nİmzasız programlarda Windows SmartScreen uyarısı görülebilir.";
+            ShowPatch_Click(s,e);Status("Güncel proje ile yama EXE'si hazır.");
+        }catch(Exception ex){Fail(ex);}finally{End();}
+    }
+    private async void MakeExistingInstaller_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;string? pack=Package();if(pack==null)return;
+        var runner=InstallerTemplate();if(runner==null)return;
+        try
+        {
+            var m=Patcher.Read(pack);
+            if(!Ask($"Seçilen mevcut paket: {m.Name}\n{m.Files.Count:N0} dosya · {m.Files.Sum(f=>f.Edits.Count):N0} metin\nBu paket güncel projeyi otomatik kullanmaz. Devam edilsin mi?"))return;
+            var d=new SaveFileDialog{Filter="Windows yama kurucu|*.exe",FileName=SafeName(Path.GetFileNameWithoutExtension(pack))+"-Setup.exe"};if(d.ShowDialog(this)!=true)return;
+            Begin();try{await Task.Run(()=>SelfExtracting.Build(runner,pack,d.FileName));PatchReport.Text=$"Kurulum EXE'si: {d.FileName}\n{m.Files.Count:N0} dosya · {m.Files.Sum(f=>f.Edits.Count):N0} metin";ShowPatch_Click(s,e);Status("Seçili paketten EXE hazır.");}finally{End();}
+        }catch(Exception ex){Fail(ex);}
     }
     private void Window_Closing(object? s,CancelEventArgs e){if(busy){e.Cancel=true;cancel?.Cancel();Status("Önce çalışan işlem bitmeli.");return;}if(!CanChange())e.Cancel=true;}
 }

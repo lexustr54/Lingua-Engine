@@ -68,6 +68,17 @@ if(args.Length==3&&args[0]=="--offline-smoke")
     Console.WriteLine("PASS local English-Turkish inference with protected placeholders, nested tags and isolated row failure");
     return 0;
 }
+Test("fresh executable includes all current changes instead of stale package",()=>Temp(root=>{
+ Fixture(root);var p=ProjectAt(root);var one=p.Entries.First(e=>e.Source=="New Game");var two=p.Entries.First(e=>e.Source=="Hello, {player}!");two.Target="";
+ var old=Patcher.Build(p,Path.Combine(root,"old.lingua"));Assert(old.Files.Sum(f=>f.Edits.Count)==1);
+ two.Target="Merhaba, {player}!";one.Reviewed=true;
+ Assert(Patcher.Summarize(p).Changed==2&&Patcher.Summarize(p,true).Changed==1&&Patcher.Summarize(p,true).ExcludedUnreviewed==1);
+ var template=Path.Combine(root,"template.exe");File.WriteAllText(template,"dummy runner");
+ string exe=Path.Combine(root,"fresh.exe");
+ var fresh=SelfExtracting.BuildFromProject(template,p,exe);Assert(fresh.Files.Sum(f=>f.Edits.Count)==2);
+ using(var stream=File.OpenRead(exe))File.WriteAllBytes(Path.Combine(root,"extracted.lingua"),SelfExtracting.Extract(stream));
+ Assert(Patcher.Read(Path.Combine(root,"extracted.lingua")).Files.Sum(f=>f.Edits.Count)==2);
+}));
 Test("whole sentence protection preserves order and rejects missing tags",()=>{
  var mask=new WholeMaskedLine("Go {b}{i}home{/i}{/b} now.");Assert(mask.CanTry);
  Assert(mask.Restore(mask.Text.Replace("Go","Git").Replace("home","ev"))!=null);

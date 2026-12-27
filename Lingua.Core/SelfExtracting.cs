@@ -22,6 +22,18 @@ public static class SelfExtracting
             File.Move(tmp,full,true);
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }
+    public static PatchManifest BuildFromProject(string template,Project project,string output,bool reviewedOnly=false)
+    {
+        var work=Directory.CreateTempSubdirectory("lingua-fresh-patch-");
+        try
+        {
+            string package=Path.Combine(work.FullName,"current.lingua");
+            var manifest=Patcher.Build(project,package,reviewedOnly);
+            Build(template,package,output);
+            return manifest;
+        }
+        finally{work.Delete(true);}
+    }
     private static bool HasFooter(Stream stream)
     {if(stream.Length<Magic.Length+40)return false;stream.Seek(-Magic.Length,SeekOrigin.End);byte[] marker=new byte[Magic.Length];stream.ReadExactly(marker);return marker.AsSpan().SequenceEqual(Magic);}
     public static byte[] Extract(Stream stream)

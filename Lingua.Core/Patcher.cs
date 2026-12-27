@@ -91,6 +91,7 @@ public sealed record BackupFile(string Path,string OriginalHash,string PatchedHa
 public sealed record BackupManifest(int Schema,string PatchId,string Name,List<BackupFile> Files);
 public sealed record PatchPlan(PatchManifest Manifest,List<PlannedFile> Files);
 public sealed record PlannedFile(string Path,string BeforeHash,string AfterHash,long BeforeSize,long AfterSize);
+public sealed record PatchSummary(int Files,int Changed,int Missing,int Unchanged,int ExcludedUnreviewed,int Invalid);
 public static class Patcher
 {
     private const int MaxManifest=64*1024*1024;
@@ -154,9 +155,18 @@ public static class Patcher
         var info=new PlannedFile(rel,beforeHash,DataIO.HashFile(output),CheckSize(before,rel),CheckSize(output,rel));
         return new(info,before,output);
     }
+    private static bool HasChange(Entry e)=>!string.IsNullOrEmpty(e.Target)&&(e.Existing.Length==0||e.Target!=e.Existing)&&e.Target!=e.Source;
+    public static PatchSummary Summarize(Project project,bool reviewedOnly=false)
+    {
+        var changes=project.Entries.Where(HasChange).ToList();
+        var selected=changes.Where(e=>!reviewedOnly||e.Reviewed).ToList();
+        return new(selected.Select(e=>e.File).Distinct(StringComparer.OrdinalIgnoreCase).Count(),selected.Count,
+            project.Entries.Count(e=>string.IsNullOrEmpty(e.Target)),project.Entries.Count(e=>e.Target.Length>0&&!HasChange(e)),
+            changes.Count-selected.Count,selected.Count(e=>e.Issues.Length>0));
+    }
     public static PatchManifest Build(Project project,string destination,bool reviewedOnly=false)
     {
-        var changed=project.Entries.Where(e=>!string.IsNullOrEmpty(e.Target)&&(e.Existing.Length==0||e.Target!=e.Existing)&&e.Target!=e.Source&&(!reviewedOnly||e.Reviewed)).GroupBy(e=>e.File,StringComparer.OrdinalIgnoreCase).ToList();
+        var changed=project.Entries.Where(e=>HasChange(e)&&(!reviewedOnly||e.Reviewed)).GroupBy(e=>e.File,StringComparer.OrdinalIgnoreCase).ToList();
         if(changed.Count==0)throw new InvalidOperationException("Yamaya eklenecek çeviri yok.");
         var files=new List<PatchFile>();long total=0;
         foreach(var group in changed)

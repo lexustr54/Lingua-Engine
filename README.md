@@ -29,7 +29,7 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 - **Çeviri stüdyosu:** Kaynak ve Türkçe metni yan yana gör; dosya, durum veya metinle filtrele. Çeviriyi onayla, CSV dışarı/içeri aktar, projeni kaydet.
 - **Çeviri yardımı:** Benzer değil, birebir eşleşen güvenilir çevirileri hafızadan doldur. Ollama seçeneği tamamen isteğe bağlıdır; yalnızca 127.0.0.1:11434'e bağlanır. Ollama çalıştır, mevcut modelleri seç; taslakları kontrol et.
 - **Yama merkezi:** Şema, benzersiz dosya yolları, orijinal SHA-256, hedef SHA-256 ve çeviri değişikliklerini içeren sıkıştırılmış `.lingua` oluştur. Yama kaynak oyun dosyalarını **içermez**.
-- Göndermek istediğin yamayı bağımsız EXE olarak oluştur (derlenmiş PatchRunner şablonu gerekli). Kurucu dosyayı kendi içinde taşır. İmzasız EXE'lerde SmartScreen uyarısı görülebilir; yayın öncesi kendi test bilgisayarında test et.
+- **Güncel projeden EXE oluştur:** Son kaydedilen eski paketi kullanmaz; güncel çevirilerden yeni paket oluşturur. Onay penceresinde değişen metin, dosya, eksik ve filtre nedeniyle dışlanan metin sayılarını kontrol et. Yalnızca onaylı çeviriler seçiliyse taslaklar dahil edilmez. Mevcut bir .lingua paketini EXE yapmak için ayrı düğmeyi kullan (derlenmiş PatchRunner şablonu gerekli). Kurucu dosyayı kendi içinde taşır. İmzasız EXE'lerde SmartScreen uyarısı görülebilir; yayın öncesi kendi test bilgisayarında test et.
 - Yama kurmadan önce oyunu kapat ve doğru sürümü seç. Ön doğrulama tüm dosyalar için başarılı olmadan değiştirme yapılmaz. Orijinal veri `.lingua-backups` içinde tutulur. Geri yükleme sırasında değişen dosyalar korunur.
 
 ## Desteklenen biçimler
