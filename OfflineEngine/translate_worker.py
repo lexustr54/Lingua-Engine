@@ -19,6 +19,8 @@ GLOSSARY = {
     "load": "Yükle", "exit": "Çık", "start": "Başlat",
     "continue": "Devam et", "cancel": "İptal et", "retry": "Tekrar dene",
     "delete": "Sil", "confirm": "Onayla", "back": "Geri",
+    "relief": "Rahatlama", "yes": "Evet", "no": "Hayır", "today": "Bugün",
+    "yesterday": "Dün", "tomorrow": "Yarın", "thanks": "Teşekkürler",
 }
 
 def acceptable(source, target):
@@ -55,32 +57,110 @@ def main():
             data = json.loads(line)
             request_id = data.get("id")
             items = data.get("texts")
-            if not isinstance(items, list) or not 1 <= len(items) <= 64 or not all(isinstance(x, str) and 0 < len(x) <= 20000 for x in items):
+            if not isinstance(items, list) or not 1 <= len(items) <= 64 or not all(isinstance(x, str) for x in items):
                 raise ValueError("Invalid batch.")
-            tokens = [sp.encode(text, out_type=str) for text in items]
-            # Avoid silent token truncation. The host treats each failed batch as a draft failure.
-            if any(len(row) > 512 for row in tokens):
-                raise ValueError("A text exceeds the 512-token limit. Split it into shorter segments.")
-            result = translator.translate_batch(tokens, target_prefix=[[prefix]] * len(tokens) if prefix else None,
-                beam_size=3, max_input_length=512,
-                max_decoding_length=min(512, max(24, max(len(t) for t in tokens) * 4 + 12)),
-                repetition_penalty=1.15, no_repeat_ngram_size=3, replace_unknowns=True,
-                batch_type="tokens", max_batch_size=1024)
-            translated = []
-            for source, row in zip(items, result):
+            # Each input has its own outcome. Invalid or oversized entries cannot
+            # make a valid neighbouring entry fail or restart the local model.
+            translations = [None] * len(items)
+            errors = [None] * len(items)
+            token_rows = {}
+            long_rows = {}
+            for i, text in enumerate(items):
+                try:
+                    if not 0 < len(text) <= 20000:
+                        errors[i] = "Metin uzunluğu sınırı; daha kısa parçalara böl."
+                        continue
+                    row = sp.encode(text, out_type=str)
+                    if not row:
+                        errors[i] = "Boş metin."
+                    elif len(row) > 512:
+                        long_rows[i] = row
+                    else:
+                        token_rows[i] = row
+                except Exception as exc:
+                    errors[i] = str(exc)[:200]
+
+            def decode(index, row):
                 out = row.hypotheses[0]
                 if prefix and out and out[0] == prefix:
                     out = out[1:]
                 candidate = sp.decode(out).strip()
-                known = GLOSSARY.get(source.casefold())
-                if known:
-                    candidate = known if source[:1].isupper() else known.lower()
-                if not acceptable(source, candidate):
-                    # Failing this call leaves the affected row blank in batch mode,
-                    # rather than silently keeping a broken or hallucinated result.
-                    raise ValueError("Translation quality check failed (excessive repetition or length).")
-                translated.append(candidate)
-            emit({"id": request_id, "translations": translated})
+                source = items[index]
+                # Keep punctuation surrounding a known isolated UI word.
+                match = re.fullmatch(r"([^\w]*)([A-Za-z]+)([^\w]*)", source)
+                if match and match[2].casefold() in GLOSSARY:
+                    known = GLOSSARY[match[2].casefold()]
+                    candidate = match[1] + (known if match[2][:1].isupper() else known.lower()) + match[3]
+                return candidate
+            def infer(indices, beam):
+                batch = [token_rows[i] for i in indices]
+                try:
+                    result = translator.translate_batch(batch, target_prefix=[[prefix]] * len(batch) if prefix else None,
+                        beam_size=beam, max_input_length=512,
+                        max_decoding_length=min(512, max(24, max(len(t) for t in batch) * 3 + 16)),
+                        repetition_penalty=1.15, no_repeat_ngram_size=3, replace_unknowns=True,
+                        batch_type="tokens", max_batch_size=1024)
+                    for index, row in zip(indices, result):
+                        candidate = decode(index, row)
+                        if acceptable(items[index], candidate):
+                            translations[index] = candidate
+                            errors[index] = None
+                        else:
+                            errors[index] = "Çeviri kalite sınırı (tekrar veya uzunluk)."
+                except Exception as exc:
+                    if len(indices) > 1:
+                        pivot = len(indices)//2
+                        infer(indices[:pivot], beam)
+                        infer(indices[pivot:], beam)
+                    else:
+                        errors[indices[0]] = str(exc)[:200]
+            # Similar-length rows reduce padding and long-running outliers.
+            indices = sorted(token_rows, key=lambda index: len(token_rows[index]))
+            for start in range(0, len(indices), 16):
+                infer(indices[start:start+16], 3)
+            retry = [index for index in indices if translations[index] is None]
+            for start in range(0, len(retry), 8):
+                infer(retry[start:start+8], 1)
+            # Last safe attempt: split long/failed fragments at tokenized word
+            # boundaries, never silently truncate a sentence.
+            fallback = dict(long_rows)
+            fallback.update({i: token_rows[i] for i in retry if translations[i] is None and len(token_rows[i]) >= 12})
+            for index, row in fallback.items():
+                try:
+                    size = min(240, max(8, len(row)//2))
+                    parts = []
+                    start = 0
+                    while start < len(row):
+                        end = min(start+size, len(row))
+                        if end < len(row):
+                            while end > start+3 and not row[end].startswith("▁"):
+                                end -= 1
+                        parts.append(row[start:end])
+                        start = end
+                    if len(parts) > 64:
+                        raise ValueError("Metin çok uzun, elle bölünmeli.")
+                    answer = translator.translate_batch(parts, target_prefix=[[prefix]] * len(parts) if prefix else None,
+                        beam_size=1, max_input_length=512, max_decoding_length=512,
+                        repetition_penalty=1.15, no_repeat_ngram_size=3, replace_unknowns=True,
+                        batch_type="tokens", max_batch_size=1024)
+                    output = []
+                    for fragment, result in zip(parts, answer):
+                        hypo = result.hypotheses[0]
+                        if prefix and hypo and hypo[0] == prefix:
+                            hypo = hypo[1:]
+                        text = sp.decode(hypo).strip()
+                        if not acceptable(sp.decode(fragment), text):
+                            raise ValueError("Bölünmüş çeviri kalite kontrolünden geçemedi.")
+                        output.append(text)
+                    candidate = " ".join(output)
+                    if acceptable(items[index], candidate):
+                        translations[index] = candidate
+                        errors[index] = None
+                    else:
+                        errors[index] = "Bölünmüş çeviri kalite kontrolünden geçemedi."
+                except Exception as exc:
+                    errors[index] = str(exc)[:200]
+            emit({"id": request_id, "translations": translations, "errors": errors})
         except Exception as exc:
             emit({"id": data.get("id") if isinstance(locals().get("data"),dict) else None, "error": str(exc)})
     return 0

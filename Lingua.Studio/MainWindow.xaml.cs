@@ -119,14 +119,14 @@ public partial class MainWindow : Window
     private void UpdateQa()
     {
         if(selected==null)return;
-        QaText.Text=selected.Target.Length==0?"○  Henüz çevrilmedi":selected.Issues.Length==0?"✓  Biçim kontrolü başarılı":"⚠  "+selected.Issues;
-        QaText.Foreground=new SolidColorBrush(selected.Issues.Length>0?Color.FromRgb(245,190,117):Color.FromRgb(105,218,192));
+        QaText.Text=selected.Target.Length==0?(selected.TranslationError.Length>0?"⚠  "+selected.TranslationError:"○  Henüz çevrilmedi"):selected.Issues.Length==0?"✓  Biçim kontrolü başarılı":"⚠  "+selected.Issues;
+        QaText.Foreground=new SolidColorBrush((selected.Issues.Length>0||selected.TranslationError.Length>0)?Color.FromRgb(245,190,117):Color.FromRgb(105,218,192));
     }
     private void ScheduleStats(){statsTimer.Stop();statsTimer.Start();}
     private void UpdateStats()
     {
         var all=project.Entries;int done=0,reviewed=0,issues=0;
-        foreach(var entry in all){if(entry.Target.Length>0){done++;if(entry.Issues.Length>0)issues++;}if(entry.Reviewed)reviewed++;}
+        foreach(var entry in all){if(entry.Target.Length>0){done++;if(entry.Issues.Length>0)issues++;}if(entry.Reviewed)reviewed++;if(entry.Target.Length==0&&entry.TranslationError.Length>0)issues++;}
         double percent=all.Count==0?0:100.0*done/all.Count;
         Progress.Value=percent;ProgressText.Text=$"{percent:F0}%";TotalText.Text=all.Count.ToString("N0");ApprovedText.Text=reviewed.ToString("N0");IssueText.Text=issues.ToString("N0");
     }
@@ -134,7 +134,7 @@ public partial class MainWindow : Window
     {
         if(item is not Entry e)return false;
         var file=FileFilter.SelectedItem as string;if(file!=null&&file!="Tüm dosyalar"&&e.File!=file)return false;
-        var state=(StatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();if(state!=null&&state!="Tüm durumlar"&&e.Status!=state)return false;
+        var state=(StatusFilter.SelectedItem as ComboBoxItem)?.Content?.ToString();if(state!=null&&state!="Tüm durumlar"&&e.Status!=state&&!(state=="Eksik"&&e.Target.Length==0))return false;
         var s=Search.Text.Trim();return s.Length==0||new[]{e.Source,e.Target,e.File,e.Context,e.Key}.Any(v=>v.Contains(s,StringComparison.CurrentCultureIgnoreCase));
     }
     private void Filter_Changed(object s,RoutedEventArgs e){if(ready&&!loading)RefreshFilter();}
@@ -303,9 +303,9 @@ public partial class MainWindow : Window
         Begin();OfflineProgress.IsIndeterminate=true;Status("Yerel makine çevirisi…");
         try
         {
-            await using var engine=NewOffline();var result=await engine.TranslateMany(new[]{item.Source},cancel!.Token);
-            if(string.IsNullOrWhiteSpace(result[0])||Qa.Check(item.Source,result[0]).Length>0)throw new InvalidDataException("Çeviri biçim kontrolünü geçemedi; eski metin korunuyor.");
-            item.Target=result[0];item.Reviewed=false;dirty=true;ShowSelected();UpdateStats();Status("Taslak hazır. Türkçe karşılığı ve bağlamı kontrol et.");
+            await using var engine=NewOffline();var result=(await engine.TranslateDetailed(new[]{item.Source},cancel!.Token))[0];
+            if(string.IsNullOrWhiteSpace(result.Text)||Qa.Check(item.Source,result.Text).Length>0){item.TranslationError=result.Error??"Çeviri biçim kontrolünü geçemedi.";dirty=true;ShowSelected();UpdateStats();Status(item.TranslationError);return;}
+            item.Target=result.Text;item.TranslationError="";item.Reviewed=false;dirty=true;ShowSelected();UpdateStats();Status(result.AlreadyTurkish?"Kaynak metin Türkçe görünüyor; değişmeden korundu.":"Taslak hazır. Türkçe karşılığı ve bağlamı kontrol et.");
         }
         catch(OperationCanceledException){Status("Çeviri iptal edildi.");}
         catch(Exception ex){Fail(ex);}
@@ -317,47 +317,56 @@ public partial class MainWindow : Window
         var items=project.Entries.Where(x=>string.IsNullOrEmpty(x.Target)).ToList();
         if(items.Count==0){Status("Eksik çeviri yok.");return;}
         if(!Ask($"{items.Count:N0} eksik metin İngilizce–Türkçe motoruyla çevrilsin mi? Mevcut çeviriler korunacak. Sonuçlar onaysız taslaktır."))return;
-        Begin();OfflineProgress.Value=0;int done=0,skipped=0;
+        Begin();OfflineProgress.Value=0;int done=0,skipped=0,kept=0;
+        var clock=Stopwatch.StartNew();long lastStats=0;var failures=new Dictionary<string,int>();
+        void Report(string phase)
+        {
+            string line=$"{done+skipped:N0}/{items.Count:N0} • {done:N0} hazır ({kept:N0} zaten Türkçe) • {skipped:N0} atlandı";
+            OfflineReport.Text=line+" • "+phase;Status(OfflineReport.Text);
+            OfflineProgress.Value=100.0*(done+skipped)/items.Count;
+            if(clock.ElapsedMilliseconds-lastStats>=750){UpdateStats();lastStats=clock.ElapsedMilliseconds;}
+        }
+        Report("Yerel motor başlatılıyor…");
         try
         {
-            await using var engine=NewOffline();var memory=Exchange.Memory(project);
-            foreach(var chunk in items.Chunk(16))
+            await using var engine=NewOffline();
+            // Only reuse explicitly reviewed translations across runs. Fresh valid drafts
+            // can be reused for duplicate source strings within this batch.
+            var memory=project.Entries.Where(x=>x.Reviewed&&x.Target.Length>0&&x.Issues.Length==0)
+                .GroupBy(x=>x.Source,StringComparer.Ordinal).Where(g=>g.Select(x=>x.Target).Distinct().Count()==1)
+                .ToDictionary(g=>g.Key,g=>new OfflineOutcome(g.First().Target),StringComparer.Ordinal);
+            foreach(var chunk in items.Chunk(12))
             {
                 cancel!.Token.ThrowIfCancellationRequested();
+                foreach(var item in chunk)if(SourceLanguage.LooksTurkish(item.Source))memory[item.Source]=new(item.Source,AlreadyTurkish:true);
                 var missing=chunk.Select(x=>x.Source).Distinct().Where(x=>!memory.ContainsKey(x)).ToArray();
+                Report("Çevriliyor… "+chunk[0].File);
                 if(missing.Length>0)
                 {
-                    var translations=new Dictionary<string,string>();
-                    try
-                    {
-                        var values=await engine.TranslateMany(missing,cancel.Token);
-                        for(int i=0;i<missing.Length;i++)translations[missing[i]]=values[i];
-                    }
-                    catch(InvalidDataException)
-                    {
-                        // Isolate overly long or malformed output instead of losing the entire batch.
-                        foreach(var source in missing)
-                        {
-                            cancel.Token.ThrowIfCancellationRequested();
-                            try{translations[source]=(await engine.TranslateMany(new[]{source},cancel.Token))[0];}
-                            catch(InvalidDataException){}
-                        }
-                    }
-                    foreach(var pair in translations)if(!string.IsNullOrWhiteSpace(pair.Value)&&Qa.Check(pair.Key,pair.Value).Length==0)memory[pair.Key]=pair.Value;
+                    var values=await engine.TranslateDetailed(missing,cancel.Token);
+                    for(int i=0;i<missing.Length;i++)memory[missing[i]]=values[i];
                 }
                 foreach(var item in chunk)
                 {
-                    if(memory.TryGetValue(item.Source,out var value)&&!string.IsNullOrWhiteSpace(value)&&Qa.Check(item.Source,value).Length==0){item.Target=value;item.Reviewed=false;done++;dirty=true;}
-                    else skipped++;
+                    if(memory.TryGetValue(item.Source,out var value)&&!string.IsNullOrWhiteSpace(value.Text)&&Qa.Check(item.Source,value.Text).Length==0)
+                    {
+                        item.Target=value.Text;item.TranslationError="";item.Reviewed=false;done++;if(value.AlreadyTurkish)kept++;dirty=true;
+                    }
+                    else
+                    {
+                        string reason=value?.Error??"Biçim kontrolü başarısız veya model boş yanıt verdi.";
+                        item.TranslationError=reason;failures[reason]=failures.GetValueOrDefault(reason)+1;skipped++;dirty=true;
+                    }
                 }
-                OfflineProgress.Value=100.0*(done+skipped)/items.Count;
-                OfflineReport.Text=$"{done+skipped:N0}/{items.Count:N0} işlendi · {done:N0} taslak · {skipped:N0} atlandı";
-                Status(OfflineReport.Text);UpdateStats();
+                Report("İlerliyor");
+                // Yield to WPF even when a chunk consists only of memory hits.
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             }
-            OfflineReport.Text=$"Tamamlandı: {done:N0} taslak, {skipped:N0} atlandı. Kontrol et ve Ctrl+S ile kaydet.";Status(OfflineReport.Text);
+            Report("Tamamlandı. Ctrl+S ile kaydet.");
+            if(failures.Count>0)OfflineReport.Text+="\n"+string.Join("\n",failures.OrderByDescending(p=>p.Value).Take(5).Select(p=>$"{p.Value:N0} · {p.Key}"))+"\nAtlanan satırları Çeviri stüdyosu > Atlandı filtresinde bulabilirsin.";
         }
         catch(OperationCanceledException){OfflineReport.Text=$"Durduruldu. {done:N0} taslak projede kaldı; Ctrl+S ile kaydet.";Status(OfflineReport.Text);}
-        catch(Exception ex){Fail(ex);}
+        catch(Exception ex){OfflineReport.Text=$"İşlem durdu. {done:N0} taslak korundu. {ex.Message}";Fail(ex);}
         finally{ShowSelected();UpdateStats();RefreshFilter();End();}
     }
     private bool WantAi(){if(AllowAi.IsChecked!=true){ShowAi_Click(this,new());Status("Önce yerel Ollama iznini aç.");return false;}translator.Model=ModelBox.Text;return true;}

@@ -57,9 +57,25 @@ if(args.Length==3&&args[0]=="--offline-smoke")
     Assert(result.Length==sources.Length);
     for(int i=0;i<result.Length;i++){Assert(!string.IsNullOrWhiteSpace(result[i]));Assert(Qa.Check(sources[i],result[i]).Length==0);Assert(result[i].Length<Math.Max(90,sources[i].Length*5+30),"Unexpected runaway translation.");Console.WriteLine(sources[i]+" => "+result[i]);}
     Assert(result.Where((r,i)=>r!=sources[i]).Count()>=3,"Expected actual Turkish translations.");
-    Console.WriteLine("PASS local English-Turkish inference with protected placeholders");
+    var mixed=await translator.TranslateDetailed(new[]{"Open the gate.",new string('X',20001),"Relief.","Bugün {w} şaşırtıcı değil mi?","We will {b}{i}go home{/i}{/b} now."},CancellationToken.None);
+    Assert(mixed[0].Text.Length>0,"good row lost alongside invalid row");
+    Assert(mixed[1].Text.Length==0&&mixed[1].Error!=null,"oversized row not isolated");
+    Assert(mixed[2].Text=="Rahatlama.","punctuation glossary not preserved");
+    Assert(mixed[3].AlreadyTurkish&&mixed[3].Text=="Bugün {w} şaşırtıcı değil mi?","existing Turkish changed");
+    Assert(mixed[4].Text.Length>0&&Qa.Check("We will {b}{i}go home{/i}{/b} now.",mixed[4].Text).Length==0,"nested tags lost");
+    var continued=await translator.TranslateMany(new[]{"New Game"},CancellationToken.None);
+    Assert(continued[0].Length>0,"worker failed to continue after isolated error");
+    Console.WriteLine("PASS local English-Turkish inference with protected placeholders, nested tags and isolated row failure");
     return 0;
 }
+Test("whole sentence protection preserves order and rejects missing tags",()=>{
+ var mask=new WholeMaskedLine("Go {b}{i}home{/i}{/b} now.");Assert(mask.CanTry);
+ Assert(mask.Restore(mask.Text.Replace("Go","Git").Replace("home","ev"))!=null);
+ Assert(mask.Restore(mask.Text.Replace("LNGMASK001END",""))==null);
+ Assert(mask.Restore(mask.Text.Replace("LNGMASK000END","LNGMASK001END"))==null);
+});
+Test("source Turkish protection does not misclassify English",()=>{Assert(SourceLanguage.LooksTurkish("Bugün {w} şaşırtıcı değil mi?"));Assert(!SourceLanguage.LooksTurkish("It was a quiet day."));Assert(!SourceLanguage.LooksTurkish("I saw a Turkish café."));});
+Test("failed row status and manual correction",()=>{var e=new Entry{Source="Go home",TranslationError="Model başarısız"};Assert(e.Status=="Atlandı");e.Target="Eve git";Assert(e.Status=="Çevrildi"&&e.TranslationError=="");});
 Test("offline protected fragments roundtrip",()=>{var line=new MaskedLine("  Hello {player}!\r\nFind %d crystals. <b>Go!</b> ");Assert(line.Parts.SequenceEqual(new[]{"Hello","Find","crystals.","Go!"}));var result=line.Restore(new[]{"Merhaba","Bul","kristal.","Git!"});Assert(result=="  Merhaba {player}!\r\nBul %d kristal. <b>Git!</b> ");Assert(Qa.Check("  Hello {player}!\r\nFind %d crystals. <b>Go!</b> ",result).Length==0);});
 Test("offline rejects missing fragment translations",()=>Reject(()=>new MaskedLine("Hello {player}!").Restore(Array.Empty<string>())));
 Test("offline rejects invalid language model",()=>Temp(root=>{string package=Path.Combine(root,"x.argosmodel");using(var zip=ZipFile.Open(package,ZipArchiveMode.Create)){using var w=new StreamWriter(zip.CreateEntry("wrong/metadata.json").Open());w.Write("{\"from_code\":\"tr\",\"to_code\":\"en\"}");}var model=new OfflineModel(Path.Combine(root,"model"));Reject(()=>model.InstallPackage(package));Assert(!model.IsReady);}));

@@ -88,7 +88,7 @@ jobs:
           Get-ChildItem portable -File -Recurse | Where-Object Name -like '*.exe' | Get-FileHash -Algorithm SHA256 | Format-Table
       - uses: actions/upload-artifact@v4
         with:
-          name: Lingua-Engine-v0.3.1-Windows-x64-Test
+          name: Lingua-Engine-v0.3.2-Windows-x64-Test
           path: portable/
           if-no-files-found: error
           retention-days: 14

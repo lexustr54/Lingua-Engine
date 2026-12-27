@@ -1,4 +1,4 @@
-# Lingua Engine — Türkçe Yama Stüdyosu (v0.3.1)
+# Lingua Engine — Türkçe Yama Stüdyosu (v0.3.2)
 
 Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygulaması. Üyelik, API anahtarı ve internet zorunlu değildir. Bu bir motor başına adaptör kullanan geliştirici önizlemesidir; tüm oyun motorlarının şifreli/özel paket biçimlerini açan evrensel bir unpacker değildir.
 
@@ -8,7 +8,7 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 3. `CALISTIR.bat` veya `portable/Lingua.exe` dosyasını aç. Derlenmiş uygulamayı kullanmak için SDK gerekmez.
 4. Dilersen Inno Setup ile `Lingua.iss` derleyerek stüdyoya kurulum paketi oluştur.
 
-## 0.3.1 motor çalışma alanları
+## 0.3.2 motor çalışma alanları
 - Sol menüde otomatik algılama ve Unity, Unreal, Ren’Py, RPG Maker, Godot ve genel metin profilleri. Motor tespiti dosya/klasör işaretlerine dayanır; yanlışsa manuel seç.
 - Unity FS ve serialized .assets: AssetsTools.NET 3.0.4, tanınan yerelleştirme TextAsset'leri (JSON/CSV/XML/PO/TXT gibi) ve şeması birebir doğrulanabilen I2 LanguageSource tabloları. I2 mevcut İngilizce dil yuvası Türkçe ile değiştirilir, diğer diller korunur. Font atlası otomatik değiştirilmez. IL2CPP özel MonoBehaviour şemaları, Addressables hash/katalog güncellemeleri ve özel ikili formatlar desteklenmez.
 - Unreal: standart **açılmış** .locres v0–v3 düzenleme; namespace, anahtar ve kaynak hash korunur. .pak/.utoc/.ucas açma/şifre çözme yok.
@@ -20,7 +20,7 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 ## Çevrimdışı otomatik çeviri
 - Çeviri yardımı bölümünden **Modeli indir ve kur**: Argos İngilizce → Türkçe 1.5 modeli bir defa resmi sunucudan indirilir. Alternatif olarak güvenilen .argosmodel dosyası içe aktarılabilir. Model ağırlıkları ZIP içine dahil değildir.
 - CTranslate2 ve SentencePiece yerel CPU üzerinde çalışır; Ollama, LLM, API anahtarı veya abonelik gerekmez. Bu klasik makine çevirisidir (öğrenilmiş sinir ağı kullanır); desteklenen çeviri yönü EN → TR.
-- Seçili metni veya tüm eksikleri çevir. Mevcut çeviriler korunur, taslaklar onaysız kalır ve Ctrl+S ile kaydedilir. Durdurulabilir; biçim denetiminden geçmeyen satırlar atlanır. Çok uzun metinleri daha kısa parçalara bölmek gerekebilir.
+- Seçili metni veya tüm eksikleri çevir. Mevcut çeviriler korunur, taslaklar onaysız kalır ve Ctrl+S ile kaydedilir. Durdurulabilir. Her satır ayrı doğrulanır; kalite/biçim sorunları yeniden denenir ve Atlandı filtresinde nedenleri görünür. Daha önce Türkçeye çevrilmiş olduğu güçlü biçimde anlaşılan kaynaklar korunur (dil tespiti sezgiseldir). Çok uzun metinleri daha kısa parçalara bölmek gerekebilir.
 - Yer tutucular ve satır sonları korunur. Oyuna özgü bağlam, terimler ve dilbilgisi insan kontrolü gerektirir.
 - [Argos model kaynağı](https://www.argosopentech.com/), [CTranslate2](https://github.com/OpenNMT/CTranslate2), [SentencePiece](https://github.com/google/sentencepiece); taşınabilir çalışma ortamının lisansları kendi dosyalarıyla birlikte gelir.
 
@@ -33,7 +33,7 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 - Yama kurmadan önce oyunu kapat ve doğru sürümü seç. Ön doğrulama tüm dosyalar için başarılı olmadan değiştirme yapılmaz. Orijinal veri `.lingua-backups` içinde tutulur. Geri yükleme sırasında değişen dosyalar korunur.
 
 ## Desteklenen biçimler
-| Biçim | v0.3.1 |
+| Biçim | v0.3.2 |
 |---|---|
 | JSON | Değer dizgeleri, biçimi ve anahtarları koruyan aralık-temelli düzenleme |
 | RPG Maker MV/MZ | Açık data JSON; bilinen diyalog/karakter/veritabanı alanları, seçenekler |

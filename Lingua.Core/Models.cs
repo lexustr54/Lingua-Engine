@@ -20,10 +20,12 @@ public sealed class Entry : INotifyPropertyChanged
     public string Existing { get; set; } = "";
     private string target = "";
     private bool reviewed;
-    public string Target { get => target; set { value ??= ""; if(target == value) return; target=value; reviewed=false; Changed(); Changed(nameof(Reviewed)); Changed(nameof(Status)); Changed(nameof(Issues)); } }
+    private string translationError="";
+    public string TranslationError {get=>translationError;set{value??="";if(translationError==value)return;translationError=value;Changed();Changed(nameof(Status));}}
+    public string Target { get => target; set { value ??= ""; if(target == value) return; target=value; reviewed=false;TranslationError=""; Changed(); Changed(nameof(Reviewed)); Changed(nameof(Status)); Changed(nameof(Issues)); } }
     public bool Reviewed { get => reviewed; set { if(reviewed==value) return; reviewed=value; Changed(); Changed(nameof(Status)); } }
     [System.Text.Json.Serialization.JsonIgnore] public string Issues => string.Join(" • ", Qa.Check(Source, Target));
-    [System.Text.Json.Serialization.JsonIgnore] public string Status => string.IsNullOrEmpty(Target) ? "Eksik" : Issues.Length>0 ? "Kontrol" : Reviewed ? "Onaylı" : "Çevrildi";
+    [System.Text.Json.Serialization.JsonIgnore] public string Status => string.IsNullOrEmpty(Target) ? (TranslationError.Length>0?"Atlandı":"Eksik") : Issues.Length>0 ? "Kontrol" : Reviewed ? "Onaylı" : "Çevrildi";
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed([CallerMemberName] string? property = null) => PropertyChanged?.Invoke(this,new(property));
 }
