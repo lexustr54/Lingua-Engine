@@ -20,7 +20,9 @@ public static class UnityAdapter
     private static bool Safe(Exception ex)=>ex is not (OutOfMemoryException or StackOverflowException or OperationCanceledException);
     public static ParsedDocument Parse(string path,byte[] bytes,ScanSettings settings,string? physical=null,CancellationToken cancel=default)
     {
-        var result=Run(path,bytes,settings,physical,null,cancel);
+        Result result;
+        try{result=Run(path,bytes,settings,physical,null,cancel);}
+        catch(Exception ex)when(Safe(ex)){throw new InvalidDataException("Unity paketi okunamadı: "+ex.Message,ex);}
         if(result.Segments.Count==0&&result.Notes.Count>0)throw new InvalidDataException(string.Join(" • ",result.Notes.Take(4)));
         return new(Name,"",TextEncoding.Utf8,false,result.Segments,map=>Run(path,bytes,settings,physical,map,CancellationToken.None).Output??throw new InvalidDataException("Unity çıktısı oluşturulamadı."),result.Notes);
     }
@@ -34,7 +36,7 @@ public static class UnityAdapter
         try
         {
             using var classStream=typeof(UnityAdapter).Assembly.GetManifestResourceStream("Lingua.UnityClassData");
-            if(classStream!=null){manager.LoadClassPackage(classStream);classData=true;}
+            if(classStream!=null){try{manager.LoadClassPackage(classStream);classData=true;}catch(Exception ex)when(Safe(ex)){notes.Add("Unity tip veritabanı yüklenemedi: "+ex.Message);}}
             else
             {
                 var data=Path.Combine(AppContext.BaseDirectory,"UnityData","classdata.tpk");

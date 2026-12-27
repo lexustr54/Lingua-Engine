@@ -20,6 +20,7 @@ Test("Unity auto detection ignores managed documentation and supports patch back
 for(int ver=0;ver<=3;ver++){int v=ver;Test("Unreal LocRes v"+v+" roundtrip and shared string isolation",()=>{var doc=Adapters.Parse("test.locres",EngineFixtures.LocRes(v),new());Assert(doc.Segments.Count==2);var after=doc.Render(new Dictionary<string,string>{{doc.Segments[0].Key,"Kapıyı aç."}});var parsed=Adapters.Parse("test.locres",after,new());Assert(parsed.Segments[0].Original=="Kapıyı aç."&&parsed.Segments[1].Original=="Open the gate.");});}
 Test("Unreal LocRes malformed rejects",()=>Reject(()=>Adapters.Parse("x.locres",EngineFixtures.LocRes(3)[..^2],new())));
 Test("RenPy opt-in original say filters Python",()=>{var doc=Parse("script.rpy","label start:\n    e \"Hello!\"\n    python:\n        \"not dialogue\"\n    \"Welcome!\"\n",new(RenPyOriginal:true));Assert(doc.Segments.Select(s=>s.Original).SequenceEqual(new[]{"Hello!","Welcome!"}));});
+Test("RenPy automatic scan includes Turkish translation template",()=>Temp(root=>{EngineFixtures.Create(root);var report=Scanner.Scan(Path.Combine(root,"RenPyTest"),new());Assert(report.Project.Settings.Engine==EngineProfile.RenPy);Assert(report.Project.Entries.Any(e=>e.Source=="New Game"),string.Join(" / ",report.Notes));}));
 Test("I2 at delimiter QA",()=>Assert(Qa.Check("One@Two","Birİki").Length>0));
 if(args.Length==3&&args[0]=="--offline-smoke")
 {

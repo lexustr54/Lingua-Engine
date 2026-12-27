@@ -56,7 +56,8 @@ public static class Scanner
                     bool unity=UnityAdapter.Supports(rel),unreal=UnrealLocres.Supports(rel);
                     // Ignore middleware API documentation and other engine implementation files.
                     if(rel.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(rel).StartsWith("UnityEngine.",StringComparison.OrdinalIgnoreCase))continue;
-                    if(!Engines.EnglishFile(rel))continue;
+                    bool renpyTarget=settings.Engine==EngineProfile.RenPy&&rel.EndsWith(".rpy",StringComparison.OrdinalIgnoreCase)&&Regex.IsMatch(rel,@"(?:^|/)tl/(?:turkish|tr)/",RegexOptions.IgnoreCase);
+                    if(!Engines.EnglishFile(rel)&&!renpyTarget)continue;
                     if((unity&&settings.Engine!=EngineProfile.Unity&&settings.Engine!=EngineProfile.Generic)||(unreal&&settings.Engine!=EngineProfile.Unreal&&settings.Engine!=EngineProfile.Generic)){if(containers.Count<500)containers.Add(rel);continue;}
                     if(Containers.Contains(Path.GetExtension(child))&&!unity&&!unreal){if(containers.Count<500)containers.Add(rel);continue;}
                     if(!Adapters.Supports(rel))continue;
