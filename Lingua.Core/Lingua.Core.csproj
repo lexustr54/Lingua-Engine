@@ -1,3 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><PackageReference Include="AssetsTools.NET" Version="3.0.4"/><PackageReference Include="AssetsTools.NET.MonoCecil" Version="3.0.4"/><EmbeddedResource Include="../UnityData/classdata.tpk" LogicalName="Lingua.UnityClassData" Condition="Exists('../UnityData/classdata.tpk')"/></ItemGroup>
 </Project>

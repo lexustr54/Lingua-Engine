@@ -1,0 +1,10 @@
+Lingua Engine uses AssetsTools.NET and AssetsTools.NET.MonoCecil (MIT):
+https://github.com/nesrak1/AssetsTools.NET
+Mono.Cecil dependency (MIT): https://github.com/jbevain/cecil
+Unity class schema is sourced from AssetRipper/Tpk (MIT) as linked by its project:
+https://github.com/AssetRipper/Tpk
+https://github.com/AssetRipper/TypeTreeDumps
+The engine navigation icons for Unity, Unreal Engine, Ren'Py and Godot are
+from Simple Icons (CC0-1.0), https://github.com/simple-icons/simple-icons .
+The logos remain the trademarks of their respective owners; their use
+identifies the supported engines and does not imply affiliation.

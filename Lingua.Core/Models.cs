@@ -9,7 +9,8 @@ using System.IO;
 namespace Lingua.Core;
 
 public enum TextEncoding { Auto, Utf8, Windows1254, Windows1252, Utf16LE }
-public sealed record ScanSettings(TextEncoding Encoding = TextEncoding.Auto, bool IncludePlainText = false, bool IncludeTechnical = false, string CsvColumns = "en,english,source,text,dialogue,dialog,description,message,original");
+public enum EngineProfile { Auto, Unity, Unreal, RenPy, RPGMaker, Godot, Generic }
+public sealed record ScanSettings(TextEncoding Encoding = TextEncoding.Auto, bool IncludePlainText = false, bool IncludeTechnical = false, string CsvColumns = "en,english,source,text,dialogue,dialog,description,message,original", EngineProfile Engine=EngineProfile.Auto,bool RenPyOriginal=false);
 public sealed class Entry : INotifyPropertyChanged
 {
     public string Key { get; set; } = "";
@@ -39,10 +40,11 @@ public sealed class Project
 }
 public sealed record ScanReport(Project Project, List<string> Notes, List<string> Containers);
 public sealed record Segment(string Key, string Original, int Start, int Length, Func<string,string> Escape, string Context = "", string Existing = "");
-public sealed record ParsedDocument(string Adapter, string Text, TextEncoding Encoding, bool Bom, IReadOnlyList<Segment> Segments)
+public sealed record ParsedDocument(string Adapter, string Text, TextEncoding Encoding, bool Bom, IReadOnlyList<Segment> Segments,Func<IReadOnlyDictionary<string,string>,byte[]>? BinaryRender=null,IReadOnlyList<string>? Notes=null)
 {
     public byte[] Render(IReadOnlyDictionary<string,string> replacements)
     {
+        if(BinaryRender!=null)return BinaryRender(replacements);
         var known=Segments.ToDictionary(s=>s.Key,StringComparer.Ordinal);
         var edits=replacements.Select(pair => (Segment: known.TryGetValue(pair.Key,out var s)?s:throw new InvalidDataException("Metin anahtarı bulunamadı: "+pair.Key), Value:pair.Value)).OrderByDescending(x=>x.Segment.Start).ToList();
         var b=new StringBuilder(Text);
@@ -100,7 +102,7 @@ public static class TextCodec
 public static partial class Qa
 {
     // Exact multiplicity; case and positional formatting matter.
-    internal static readonly Regex Protected=new(@"\{\{[^{}]+\}\}|\{[A-Za-z0-9_.!,:+\- ]+\}|%(?:\d+\$)?[-+0# ]*\d*(?:\.\d+)?[diuoxXfFeEgGaAcspn%]|</?[A-Za-z][^<>\r\n]*>|\\(?:[nrt]|[A-Za-z]+\[\d+\])|\[[A-Za-z_][A-Za-z0-9_.]*\]",RegexOptions.Compiled);
+    internal static readonly Regex Protected=new(@"\{\{[^{}]+\}\}|\{[^{}\r\n]{1,100}\}|%(?:\d+\$)?[-+0# ]*\d*(?:\.\d+)?[diuoxXfFeEgGaAcspn%]|</?[A-Za-z][^<>\r\n]*>|\\(?:[nrt]|[A-Za-z]+\[\d+\])|\[[A-Za-z_][A-Za-z0-9_.]*\]|@",RegexOptions.Compiled);
     public static string[] Check(string source,string target)
     {
         if(string.IsNullOrEmpty(target)) return Array.Empty<string>();

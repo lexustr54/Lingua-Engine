@@ -28,7 +28,7 @@ public static class Paths
 }
 public static class Scanner
 {
-    public const long FileLimit=16*1024*1024;public const int EntryLimit=250_000;
+    public const long FileLimit=16*1024*1024;public static long Limit(string path)=>UnityAdapter.Supports(path)?UnityAdapter.MaxBytes:UnrealLocres.Supports(path)?64*1024*1024:FileLimit;public const int EntryLimit=250_000;
     private static readonly HashSet<string> SkipDirs=new(new[]{".git",".vs","node_modules",".lingua-backups","bin","obj","__pycache__","Binaries","Engine","Movies","Videos","Textures","Audio","Music","Saves","SaveGames","Logs"},StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Containers=new(new[]{".pak",".utoc",".ucas",".locres",".assets",".unity3d",".bundle",".pck",".rpa",".rpgmvp",".rgssad",".rgss3a",".win",".uasset"},StringComparer.OrdinalIgnoreCase);
     public static ScanReport Scan(string root, ScanSettings settings,CancellationToken cancel=default,IProgress<string>? progress=null)
@@ -36,6 +36,7 @@ public static class Scanner
         root=Path.GetFullPath(root);if(!Directory.Exists(root))throw new DirectoryNotFoundException(root);
         // Validate root independently even for empty directories.
         _=Paths.Under(root,"lingua-probe");
+        if(settings.Engine==EngineProfile.Auto)settings=settings with{Engine=Engines.Detect(root)};
         var project=new Project{Name=new DirectoryInfo(root).Name,Root=root,Settings=settings};
         var notes=new List<string>();var containers=new List<string>();var dirs=new Stack<string>();dirs.Push(root);int scanned=0;
         while(dirs.Count>0)
@@ -50,22 +51,30 @@ public static class Scanner
                 try
                 {
                     var attr=File.GetAttributes(child);if((attr&FileAttributes.ReparsePoint)!=0)continue;
-                    if((attr&FileAttributes.Directory)!=0){if(!SkipDirs.Contains(Path.GetFileName(child)))dirs.Push(child);continue;}
+                    if((attr&FileAttributes.Directory)!=0){if(!SkipDirs.Contains(Path.GetFileName(child))&&!Engines.TechnicalDirectory(Path.GetFileName(child)))dirs.Push(child);continue;}
                     var rel=Paths.Relative(root,child);
-                    if(Containers.Contains(Path.GetExtension(child))){if(containers.Count<500)containers.Add(rel);continue;}
-                    if(Adapters.Find(rel)==null)continue;
+                    bool unity=UnityAdapter.Supports(rel),unreal=UnrealLocres.Supports(rel);
+                    // Ignore middleware API documentation and other engine implementation files.
+                    if(rel.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(rel).StartsWith("UnityEngine.",StringComparison.OrdinalIgnoreCase))continue;
+                    if(!Engines.EnglishFile(rel))continue;
+                    if((unity&&settings.Engine!=EngineProfile.Unity&&settings.Engine!=EngineProfile.Generic)||(unreal&&settings.Engine!=EngineProfile.Unreal&&settings.Engine!=EngineProfile.Generic)){if(containers.Count<500)containers.Add(rel);continue;}
+                    if(Containers.Contains(Path.GetExtension(child))&&!unity&&!unreal){if(containers.Count<500)containers.Add(rel);continue;}
+                    if(!Adapters.Supports(rel))continue;
+                    if(settings.Engine==EngineProfile.Unity&&!unity&&!settings.IncludeTechnical&&!System.Text.RegularExpressions.Regex.IsMatch(rel,@"locali[sz]|language|dialog|subtitle|translation|strings|texts|(?:^|[/_.-])en(?:[/_.-]|$)",RegexOptions.IgnoreCase))continue;
                     if(Path.GetExtension(rel).Equals(".txt",StringComparison.OrdinalIgnoreCase)&&!settings.IncludePlainText)continue;
-                    if(new FileInfo(child).Length>FileLimit){notes.Add(rel+": 16 MB sınırı.");continue;}
+                    if(new FileInfo(child).Length>Limit(rel)){notes.Add(rel+": dosya boyut sınırı ("+Limit(rel)/1048576+" MiB).");continue;}
+                    if(unity||unreal)progress?.Report(rel+" • paket okunuyor");
                     var bytes=File.ReadAllBytes(child);
-                    var parsed=Adapters.Parse(rel,bytes,settings);
-                    if(parsed.Segments.Count==0)continue;
+                    var parsed=Adapters.Parse(rel,bytes,settings,child,cancel);
+                    if(parsed.Notes!=null)foreach(var note in parsed.Notes.Take(25))if(notes.Count<1000)notes.Add(rel+": "+note);
+                    if(parsed.Segments.Count==0){if(unity||unreal){if(containers.Count<500)containers.Add(rel);if(notes.Count<1000)notes.Add(rel+": güvenli çevrilebilir metin bulunamadı.");}continue;}
                     if(project.Entries.Count+parsed.Segments.Count>EntryLimit){notes.Add("250.000 metin sınırına ulaşıldı.");return new(project,notes,containers);}
                     project.Files.Add(new(rel,DataIO.Hash(bytes),parsed.Adapter,parsed.Segments.Count,parsed.Encoding));
                     foreach(var seg in parsed.Segments)
                         project.Entries.Add(new Entry{Key=seg.Key,File=rel,Source=seg.Original,Context=seg.Context,Existing=seg.Existing,Target=seg.Existing});
                     if(scanned%10==0)progress?.Report(rel);
-                }catch(Exception e) when(e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is JsonException || e is ArgumentException || e is System.Xml.XmlException || e is InvalidOperationException || e is OverflowException)
-                {if(notes.Count<1000)notes.Add(Paths.Relative(root,child)+": "+e.Message);}
+                }catch(Exception e) when(e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is JsonException || e is ArgumentException || e is System.Xml.XmlException || e is InvalidOperationException || e is OverflowException || e is NotSupportedException || e is IndexOutOfRangeException || e is NullReferenceException)
+                {if(notes.Count<1000)notes.Add(Paths.Relative(root,child)+": "+e.Message);if((UnityAdapter.Supports(child)||UnrealLocres.Supports(child))&&containers.Count<500)containers.Add(Paths.Relative(root,child));}
             }
         }
         project.Files.Sort((a,b)=>StringComparer.OrdinalIgnoreCase.Compare(a.Path,b.Path));
@@ -83,12 +92,12 @@ public sealed record PlannedFile(string Path,byte[] Before,byte[] After);
 public static class Patcher
 {
     private const int MaxManifest=64*1024*1024;
-    private const long MaxTotal=256L*1024*1024;
+    private const long MaxTotal=3L*1024*1024*1024;
     private const int MaxFiles=10000;
     private static byte[] ReadFile(string path)
     {
         if(!File.Exists(path))throw new FileNotFoundException("Hedef dosya bulunamadı: "+path);
-        if(new FileInfo(path).Length>Scanner.FileLimit)throw new InvalidDataException("Dosya boyut sınırı: "+path);
+        if(new FileInfo(path).Length>Scanner.Limit(path))throw new InvalidDataException("Dosya boyut sınırı: "+path);
         return File.ReadAllBytes(path);
     }
     private static void CheckEdits(List<PatchEdit> edits)
@@ -96,7 +105,7 @@ public static class Patcher
         if(edits==null||edits.Count==0||edits.Count>Scanner.EntryLimit||edits.Any(e=>e==null||string.IsNullOrEmpty(e.Key)||string.IsNullOrEmpty(e.Target)||e.Target.Length>100000||e.SourceHash==null||e.SourceHash.Length!=64)||edits.Select(e=>e.Key).Distinct(StringComparer.Ordinal).Count()!=edits.Count)
             throw new InvalidDataException("Geçersiz yama metin listesi.");
     }
-    private static byte[] Render(ParsedDocument doc,List<PatchEdit> edits)
+    private static byte[] Render(ParsedDocument doc,List<PatchEdit> edits,string path)
     {
         CheckEdits(edits);var original=doc.Segments.ToDictionary(s=>s.Key,StringComparer.Ordinal);var map=new Dictionary<string,string>();
         foreach(var edit in edits)
@@ -106,7 +115,7 @@ public static class Patcher
             map.Add(edit.Key,edit.Target);
         }
         var after=doc.Render(map);
-        if(after.Length>Scanner.FileLimit)throw new InvalidDataException("Çıktı 16 MB sınırını aşıyor.");
+        if(after.LongLength>Scanner.Limit(path))throw new InvalidDataException("Çıktı boyut sınırını aşıyor.");
         return after;
     }
     public static PatchManifest Build(Project project,string destination,bool reviewedOnly=false)
@@ -118,9 +127,9 @@ public static class Patcher
         {
             var file=project.Files.Single(f=>f.Path.Equals(group.Key,StringComparison.OrdinalIgnoreCase));
             var bytes=ReadFile(Paths.Under(project.Root,file.Path));if(DataIO.Hash(bytes)!=file.Hash)throw new InvalidDataException("Kaynak değişmiş: "+file.Path+". Yeniden tara.");
-            var options=project.Settings with{Encoding=file.Encoding};var doc=Adapters.Parse(file.Path,bytes,options);
-            var edits=group.Select(e=>new PatchEdit(e.Key,DataIO.Hash(e.Source),e.Target)).ToList();var after=Render(doc,edits);
-            if((total+=bytes.Length+after.Length)>MaxTotal)throw new InvalidDataException("Yama toplam veri sınırını aşıyor.");
+            var options=project.Settings with{Encoding=file.Encoding};var doc=Adapters.Parse(file.Path,bytes,options,Paths.Under(project.Root,file.Path));
+            var edits=group.Select(e=>new PatchEdit(e.Key,DataIO.Hash(e.Source),e.Target)).ToList();var after=Render(doc,edits,file.Path);
+            if((total+=bytes.LongLength+after.LongLength)>MaxTotal)throw new InvalidDataException("Yama toplam veri sınırını aşıyor.");
             if(DataIO.Hash(after)!=file.Hash)files.Add(new(file.Path,file.Hash,DataIO.Hash(after),file.Encoding,edits));
         }
         if(files.Count==0)throw new InvalidOperationException("Değişen dosya yok.");
@@ -136,7 +145,7 @@ public static class Patcher
     private static void Validate(PatchManifest m)
     {
         if(m.Schema!=1||m.Settings==null||m.Files==null||m.Files.Count==0||m.Files.Count>MaxFiles||!Guid.TryParseExact(m.Id,"N",out _))throw new InvalidDataException("Yama şeması geçersiz.");
-        if(m.Files.Any(f=>f==null||f.Path==null||f.SourceHash==null||f.ResultHash==null||f.SourceHash.Length!=64||f.ResultHash.Length!=64||Adapters.Find(f.Path)==null||f.Path.StartsWith(".lingua-backups/",StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Geçersiz dosya listesi.");
+        if(m.Files.Any(f=>f==null||f.Path==null||f.SourceHash==null||f.ResultHash==null||f.SourceHash.Length!=64||f.ResultHash.Length!=64||!Adapters.Supports(f.Path)||f.Path.StartsWith(".lingua-backups/",StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Geçersiz dosya listesi.");
         if(m.Files.Select(f=>f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=m.Files.Count)throw new InvalidDataException("Tekrarlanan dosya yolu.");
         foreach(var f in m.Files)CheckEdits(f.Edits);
         if(m.Files.Sum(f=>(long)f.Edits.Count)>Scanner.EntryLimit)throw new InvalidDataException("Yama metin sınırını aşıyor.");
@@ -147,9 +156,9 @@ public static class Patcher
         foreach(var f in manifest.Files)
         {
             var path=Paths.Under(root,f.Path);var before=ReadFile(path);if(DataIO.Hash(before)!=f.SourceHash)throw new InvalidDataException("Sürüm uyuşmuyor veya yama zaten kurulu: "+f.Path);
-            var doc=Adapters.Parse(f.Path,before,manifest.Settings with{Encoding=f.Encoding});var after=Render(doc,f.Edits);
+            var doc=Adapters.Parse(f.Path,before,manifest.Settings with{Encoding=f.Encoding},path);var after=Render(doc,f.Edits,f.Path);
             if(DataIO.Hash(after)!=f.ResultHash)throw new InvalidDataException("Çıktı bütünlüğü uyuşmuyor: "+f.Path);
-            if((total+=before.Length+after.Length)>MaxTotal)throw new InvalidDataException("Toplam veri sınırı aşıldı.");
+            if((total+=before.LongLength+after.LongLength)>MaxTotal)throw new InvalidDataException("Toplam veri sınırı aşıldı.");
             plan.Add(new(f.Path,before,after));
         }
         return new(manifest,plan);
@@ -173,12 +182,12 @@ public static class Patcher
             var bm=ReadJson<BackupManifest>(zip,"backup.json");if(bm.Schema!=1||bm.Files==null||bm.Files.Count==0||bm.Files.Count>MaxFiles||bm.Files.Select(f=>f.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=bm.Files.Count)throw new InvalidDataException("Geçersiz yedek.");
             foreach(var f in bm.Files)
             {
-                if(Adapters.Find(f.Path)==null||f.Path.StartsWith(".lingua-backups/",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Yedek yolu geçersiz.");
+                if(!Adapters.Supports(f.Path)||f.Path.StartsWith(".lingua-backups/",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Yedek yolu geçersiz.");
                 var before=ReadFile(Paths.Under(root,f.Path));
                 if(DataIO.Hash(before)!=f.PatchedHash)throw new InvalidDataException("Dosya yama sonrası değiştirilmiş: "+f.Path+". Geri alma durduruldu.");
                 var archive=zip.GetEntry(f.ArchiveEntry)??throw new InvalidDataException("Yedek eksik.");
-                var after=ReadBounded(archive,(int)Scanner.FileLimit);if(DataIO.Hash(after)!=f.OriginalHash)throw new InvalidDataException("Yedek bütünlüğü bozuk: "+f.Path);
-                if((total+=before.Length+after.Length)>MaxTotal)throw new InvalidDataException("Yedek boyut sınırı.");
+                var after=ReadBounded(archive,checked((int)Scanner.Limit(f.Path)));if(DataIO.Hash(after)!=f.OriginalHash)throw new InvalidDataException("Yedek bütünlüğü bozuk: "+f.Path);
+                if((total+=before.LongLength+after.LongLength)>MaxTotal)throw new InvalidDataException("Yedek boyut sınırı.");
                 plan.Add(new(f.Path,before,after));
             }
         }

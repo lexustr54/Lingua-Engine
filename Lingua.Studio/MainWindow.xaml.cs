@@ -3,6 +3,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using System.IO;
 using System.Diagnostics;
@@ -14,6 +16,7 @@ namespace Lingua.Studio;
 public partial class MainWindow : Window
 {
     private Project project=new();
+    private EngineProfile profile=EngineProfile.Auto;
     private string? projectPath;
     private string? lastPackage;
     private ICollectionView? view;
@@ -35,12 +38,42 @@ public partial class MainWindow : Window
     private void Show(FrameworkElement p,string name,Button nav)
     {
         foreach(var page in new FrameworkElement[]{StudioPage,ProjectPage,PatchPage,AiPage})page.Visibility=page==p?Visibility.Visible:Visibility.Collapsed;
-        foreach(var b in new[]{StudioNav,ProjectNav,PatchNav,AiNav})
+        foreach(var b in new[]{StudioNav,ProjectNav,PatchNav,AiNav,UnityNav,UnrealNav,RenPyNav,RpgNav,GodotNav,GenericNav})
         {b.Background=b==nav?new SolidColorBrush(Color.FromRgb(36,68,69)):Brushes.Transparent;b.BorderBrush=b==nav?new SolidColorBrush(Color.FromRgb(61,101,100)):Brushes.Transparent;}
         PageTitle.Text=name;
+        if(SystemParameters.ClientAreaAnimation)
+        {
+            p.BeginAnimation(OpacityProperty,new DoubleAnimation(.35,1,new Duration(TimeSpan.FromMilliseconds(180))));
+            var movement=new TranslateTransform(0,8);p.RenderTransform=movement;movement.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(8,0,new Duration(TimeSpan.FromMilliseconds(210))){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
+        }
     }
     private void ShowStudio_Click(object s,RoutedEventArgs e)=>Show(StudioPage,"Çeviri stüdyosu",StudioNav);
-    private void ShowProject_Click(object s,RoutedEventArgs e)=>Show(ProjectPage,"Proje ve tarama",ProjectNav);
+    private void ShowProject_Click(object s,RoutedEventArgs e){if(busy)return;SelectProfile(EngineProfile.Auto);}
+    private void EngineNav_Click(object s,RoutedEventArgs e)
+    {
+        if(busy)return;if(s is Button b&&Enum.TryParse<EngineProfile>(b.Tag?.ToString(),out var p))SelectProfile(p);
+    }
+    internal void SelectProfile(EngineProfile p)
+    {
+        profile=p;EngineTitle.Text=Engines.Label(p);
+        EngineDescription.Text=p switch{
+            EngineProfile.Unity=>"UnityFS, .assets, TextAsset ve şeması doğrulanabilen I2 dil tabloları. İngilizce yuva çevrilir.",
+            EngineProfile.Unreal=>"Açılmış standart .locres v0–v3 ve metin dosyaları. Şifreli .pak / IoStore arşivleri yalnızca tespit edilir.",
+            EngineProfile.RenPy=>"Açık .rpy çeviri blokları, istersen deneysel senaryo metinleri. .rpa ve .rpyc paketleri yalnızca tespit edilir.",
+            EngineProfile.RPGMaker=>"MV/MZ açık JSON veritabanı ve olay diyalogları. Şifreli eski paketler açılmaz.",
+            EngineProfile.Godot=>"Açık CSV/TSV, PO, JSON ve metinler. .pck paketleri yalnızca tespit edilir.",
+            EngineProfile.Generic=>"Açık metin ve tanınan bağımsız yerelleştirme kaynakları.",
+            _=>"Klasörü seçerek oyun motorunu otomatik tanı, yalnızca uygun kaynakları tara."
+        };
+        string? image=p switch{EngineProfile.Unity=>"unity",EngineProfile.Unreal=>"unrealengine",EngineProfile.RenPy=>"renpy",EngineProfile.Godot=>"godotengine",_=>null};
+        EngineLogo.Visibility=image!=null?Visibility.Visible:Visibility.Collapsed;EngineSymbol.Visibility=image==null?Visibility.Visible:Visibility.Collapsed;
+        EngineSymbol.Text=p==EngineProfile.RPGMaker?"▦":p==EngineProfile.Generic?"≡":"⌕";
+        if(image!=null)EngineLogo.Source=new BitmapImage(new Uri("pack://application:,,,/assets/"+image+".png"));
+        RenPyScriptBox.Visibility=p is EngineProfile.RenPy or EngineProfile.Auto?Visibility.Visible:Visibility.Collapsed;
+        EngineDetected.Text=p==EngineProfile.Auto?(project.Files.Count>0?"Son tarama: "+Engines.Label(project.Settings.Engine):"Motor henüz algılanmadı"):"Seçili motor: "+Engines.Label(p);
+        Button nav=p switch{EngineProfile.Unity=>UnityNav,EngineProfile.Unreal=>UnrealNav,EngineProfile.RenPy=>RenPyNav,EngineProfile.RPGMaker=>RpgNav,EngineProfile.Godot=>GodotNav,EngineProfile.Generic=>GenericNav,_=>ProjectNav};
+        Show(ProjectPage,p==EngineProfile.Auto?"Otomatik tarama":Engines.Label(p)+" çalışma alanı",nav);
+    }
     private void ShowPatch_Click(object s,RoutedEventArgs e)=>Show(PatchPage,"Yama merkezi",PatchNav);
     private void ShowAi_Click(object s,RoutedEventArgs e){UpdateOfflineStatus();Show(AiPage,"Çeviri yardımı",AiNav);}
     private void Status(string message)=>StatusText.Text=message;
@@ -51,11 +84,11 @@ public partial class MainWindow : Window
     private void BindProject(Project p,string? path)
     {
         loading=true;project=p;projectPath=path;lastPackage=null;dirty=false;selected=null;
-        NameText.Text=p.Name;AuthorText.Text=p.Author;RootText.Text=p.Root;EncodingBox.SelectedItem=p.Settings.Encoding;PlainBox.IsChecked=p.Settings.IncludePlainText;TechnicalBox.IsChecked=p.Settings.IncludeTechnical;ColumnsText.Text=p.Settings.CsvColumns;
+        NameText.Text=p.Name;AuthorText.Text=p.Author;RootText.Text=p.Root;EncodingBox.SelectedItem=p.Settings.Encoding;PlainBox.IsChecked=p.Settings.IncludePlainText;TechnicalBox.IsChecked=p.Settings.IncludeTechnical;RenPyScriptBox.IsChecked=p.Settings.RenPyOriginal;ColumnsText.Text=p.Settings.CsvColumns;
         EntriesGrid.ItemsSource=p.Entries;view=CollectionViewSource.GetDefaultView(p.Entries);view.Filter=Filter;
         FileFilter.ItemsSource=new[]{"Tüm dosyalar"}.Concat(p.Files.Select(f=>f.Path)).ToList();FileFilter.SelectedIndex=0;StatusFilter.SelectedIndex=0;Search.Text="";
         ResetEditor();loading=false;UpdateStats();RefreshFilter();
-        ProjectSubtitle.Text=p.Entries.Count==0?"Bir oyun klasörü seçerek başla.":$"{p.Name}  •  {p.Files.Count:N0} dosya  •  Türkçe";
+        ProjectSubtitle.Text=p.Entries.Count==0?"Bir oyun klasörü seçerek başla.":$"{p.Name}  •  {Engines.Label(p.Settings.Engine)}  •  {p.Files.Count:N0} dosya  •  Türkçe";
         if(p.Entries.Count>0)SelectEntry(p.Entries[0]);
     }
     private void ResetEditor()
@@ -132,7 +165,8 @@ public partial class MainWindow : Window
     private static string SafeName(string name)=>string.Concat(name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c));
     private string? Folder(string title,string? initial=null)
     {var d=new OpenFolderDialog{Title=title,InitialDirectory=Directory.Exists(initial)?initial:null};return d.ShowDialog(this)==true?d.FolderName:null;}
-    private void ChooseFolder_Click(object s,RoutedEventArgs e){if(busy)return;var root=Folder("Oyun klasörünü seç",RootText.Text);if(root!=null){RootText.Text=root;NameText.Text=new DirectoryInfo(root).Name;}}
+    private async void ChooseFolder_Click(object s,RoutedEventArgs e)
+    {if(busy)return;var root=Folder("Oyun klasörünü seç",RootText.Text);if(root==null)return;RootText.Text=root;NameText.Text=new DirectoryInfo(root).Name;Begin();try{EngineDetected.Text="Motor algılanıyor…";var actual=await Task.Run(()=>Engines.Detect(root));EngineDetected.Text="Algılanan motor: "+Engines.Label(actual);Status(EngineDetected.Text);}catch(Exception ex){Status(ex.Message);}finally{End();}}
     private void Demo_Click(object s,RoutedEventArgs e)
     {
         if(busy||!CanChange())return;
@@ -143,7 +177,7 @@ public partial class MainWindow : Window
           "quests": {"title":"A quiet morning","description":"Talk to the keeper."},
           "texture":"ui/menu.png"
         }
-        """);File.WriteAllText(Path.Combine(root,"localization","dialog.csv"),"key,en\r\na01,Good morning!\r\na02,\"Wait, {player}!\"\r\na03,Open the gate.\r\n");RootText.Text=root;NameText.Text="Lingua Demo";Scan_Click(s,e);}
+        """);File.WriteAllText(Path.Combine(root,"localization","dialog.csv"),"key,en\r\na01,Good morning!\r\na02,\"Wait, {player}!\"\r\na03,Open the gate.\r\n");RootText.Text=root;NameText.Text="Lingua Demo";profile=EngineProfile.Auto;Scan_Click(s,e);}
         catch(Exception ex){Fail(ex);}
     }
     private void Begin(){busy=true;cancel=new();ScanButton.IsEnabled=false;EntriesGrid.IsEnabled=false;TargetText.IsEnabled=false;Reviewed.IsEnabled=false;Mouse.OverrideCursor=Cursors.Wait;}
@@ -153,8 +187,8 @@ public partial class MainWindow : Window
     {
         if(busy)return;if(!Directory.Exists(RootText.Text)){Status("Önce oyun klasörünü seç.");return;}
         if(dirty&&!Ask("Yeniden tarama mevcut eşleşen çevirileri korur. Devam edilsin mi?"))return;
-        string root=RootText.Text,name=NameText.Text,author=AuthorText.Text;var settings=new ScanSettings((TextEncoding)(EncodingBox.SelectedItem??TextEncoding.Auto),PlainBox.IsChecked==true,TechnicalBox.IsChecked==true,ColumnsText.Text);
-        var old=project;var oldPath=projectPath;Begin();
+        string root=RootText.Text,name=NameText.Text,author=AuthorText.Text;var settings=new ScanSettings((TextEncoding)(EncodingBox.SelectedItem??TextEncoding.Auto),PlainBox.IsChecked==true,TechnicalBox.IsChecked==true,ColumnsText.Text,profile,RenPyScriptBox.IsChecked==true);
+        var old=project;var oldPath=projectPath;Begin();ScanProgress.Visibility=Visibility.Visible;ScanProgress.IsIndeterminate=true;Status("Motor ve oyun metinleri taranıyor…");
         try
         {
             var progress=new System.Progress<string>(x=>Status("Taranıyor: "+x));
@@ -166,10 +200,11 @@ public partial class MainWindow : Window
                 foreach(var item in report.Project.Entries)if(existing.TryGetValue((item.File,item.Key,item.Source),out var prev)&&prev.Target.Length>0){item.Target=prev.Target;item.Reviewed=prev.Reviewed;}
             }
             BindProject(report.Project,old.Root.Equals(root,StringComparison.OrdinalIgnoreCase)?oldPath:null);dirty=true;
-            ReportText.Text=$"{report.Project.Entries.Count:N0} metin · {report.Project.Files.Count:N0} dosya\n\nDOSYALAR\n"+string.Join("\n",report.Project.Files.Select(f=>$"{f.Path} · {f.Adapter} · {f.EntryCount}"))+"\n\nATLANAN / UYARILAR\n"+(report.Notes.Count==0?"Yok":string.Join("\n",report.Notes))+"\n\nPAKETLER (ayrı çıkarma aracı gerekir)\n"+(report.Containers.Count==0?"Yok":string.Join("\n",report.Containers));
-            Status($"Tarama tamamlandı: {project.Entries.Count:N0} metin. {report.Containers.Count} kapalı paket tespit edildi.");
+            EngineDetected.Text="Algılanan / seçilen motor: "+Engines.Label(report.Project.Settings.Engine);
+            ReportText.Text=$"{Engines.Label(report.Project.Settings.Engine)} · {report.Project.Entries.Count:N0} metin · {report.Project.Files.Count:N0} dosya\n\nDOSYALAR\n"+string.Join("\n",report.Project.Files.Select(f=>$"{f.Path} · {f.Adapter} · {f.EntryCount}"))+"\n\nATLANAN / UYARILAR\n"+(report.Notes.Count==0?"Yok":string.Join("\n",report.Notes))+"\n\nATLANAN PAKETLER (desteklenmeyen veya metinsiz)\n"+(report.Containers.Count==0?"Yok":string.Join("\n",report.Containers));
+            Status($"Tarama tamamlandı: {project.Entries.Count:N0} metin. {report.Containers.Count} paket atlandı.");
             if(project.Entries.Count>0)ShowStudio_Click(s,e);
-        }catch(OperationCanceledException){Status("Tarama iptal edildi.");}catch(Exception ex){Fail(ex);}finally{End();}
+        }catch(OperationCanceledException){Status("Tarama iptal edildi.");}catch(Exception ex){Fail(ex);}finally{ScanProgress.IsIndeterminate=false;ScanProgress.Visibility=Visibility.Collapsed;End();}
     }
     private void Export_Click(object s,RoutedEventArgs e)
     {

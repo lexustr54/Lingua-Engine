@@ -18,8 +18,11 @@ public static class Adapters
     private static readonly List<ITextAdapter> Items=new(){new RpgMakerAdapter(),new JsonAdapter(),new CsvAdapter(),new IniAdapter(),new XmlAdapter(),new PoAdapter(),new RenPyAdapter(),new PlainAdapter()};
     public static IReadOnlyList<ITextAdapter> All=>Items.AsReadOnly();
     public static ITextAdapter? Find(string path)=>Items.FirstOrDefault(x=>x.Supports(path));
-    public static ParsedDocument Parse(string path,byte[] bytes,ScanSettings options)
+    public static bool Supports(string path)=>UnityAdapter.Supports(path)||UnrealLocres.Supports(path)||Find(path)!=null;
+    public static ParsedDocument Parse(string path,byte[] bytes,ScanSettings options,string? physical=null,CancellationToken cancel=default)
     {
+        if(UnityAdapter.Supports(path))return UnityAdapter.Parse(path,bytes,options,physical,cancel);
+        if(UnrealLocres.Supports(path))return UnrealLocres.Parse(path,bytes,options);
         var adapter=Find(path)??throw new InvalidDataException("Desteklenmeyen dosya: "+path);
         var (text,enc,bom)=TextCodec.Decode(bytes,options.Encoding);
         var segments=adapter.Extract(text,options);
@@ -244,6 +247,28 @@ public sealed class RenPyAdapter:ITextAdapter
             if(m.Groups["kind"].Value=="old"){old=textValue;continue;}
             if(!string.IsNullOrEmpty(old))result.Add(new($"string/{i++}",old,line.Index+value.Index,value.Length,Adapters.Quote,"Ren'Py strings",textValue==old?"":textValue));
             old=null;
+        }
+        if(settings.RenPyOriginal)
+        {
+            bool inLabel=false;int blockedIndent=-1;
+            foreach(Match line in lines)
+            {
+                var s=line.Value;var trimmed=s.TrimStart();int indent=s.Length-trimmed.Length;
+                if(trimmed.Length==0||trimmed.StartsWith('#'))continue;
+                if(indent==0){inLabel=Regex.IsMatch(trimmed,@"^label\s+[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s*:");blockedIndent=-1;continue;}
+                if(!inLabel)continue;
+                if(blockedIndent>=0){if(indent>blockedIndent)continue;blockedIndent=-1;}
+                if(Regex.IsMatch(trimmed,@"^(?:python|screen|init|transform|style|image)\b.*:\s*(?:#.*)?$")){blockedIndent=indent;continue;}
+                // Say/narration statements in labels, excluding assignments, calls,
+                // single-line Python and menu/control statements. Opt-in only.
+                var m=Regex.Match(s,@"^\s*(?:(?<speaker>[A-Za-z_][A-Za-z0-9_]*)\s+)?(?<value>""(?:\\.|[^""\\])*"")\s*(?:#.*)?$");
+                if(!m.Success)continue;
+                var who=m.Groups["speaker"].Value;
+                if(new[]{"return","jump","call","play","queue","stop","show","hide","scene","with","voice","image","define","default","python","window","pause","pass","label","extend","text"}.Contains(who,StringComparer.OrdinalIgnoreCase))continue;
+                string val;try{val=JsonSerializer.Deserialize<string>(m.Groups["value"].Value)??"";}catch(JsonException){continue;}
+                if(!Adapters.IsText(val,"text",settings))continue;
+                var v=m.Groups["value"];result.Add(new("say/"+line.Index,val,line.Index+v.Index,v.Length,Adapters.Quote,"Ren’Py senaryo • "+(who.Length==0?"Anlatıcı":who)));
+            }
         }
         return result;
     }

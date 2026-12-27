@@ -7,6 +7,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+powershell -NoProfile -File UnityData\PREPARE_SCHEMA.ps1
+if errorlevel 1 goto fail
 dotnet run --project Lingua.Tests\Lingua.Tests.csproj -c Release
 if errorlevel 1 goto fail
 dotnet publish Lingua.Studio\Lingua.Studio.csproj -c Release -r win-x64 --self-contained true -o portable

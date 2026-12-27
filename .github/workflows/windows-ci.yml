@@ -17,6 +17,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Prepare Unity class data
+        shell: pwsh
+        run: ./UnityData/PREPARE_SCHEMA.ps1
       - name: Core tests
         shell: pwsh
         run: |
@@ -72,12 +75,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path portable/licenses -Force | Out-Null
           Copy-Item licenses/runtime/*.txt portable/licenses/
+          Copy-Item licenses/THIRD-PARTY-ENGINES.txt portable/licenses/
           Copy-Item README.md portable/README.md
           Copy-Item examples portable/examples -Recurse
+          dotnet run --project Lingua.Tests/Lingua.Tests.csproj -c Release -- --make-engine-demo "$(Resolve-Path portable/examples)/EngineFixtures"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem portable -File -Recurse | Where-Object Name -like '*.exe' | Get-FileHash -Algorithm SHA256 | Format-Table
       - uses: actions/upload-artifact@v4
         with:
-          name: Lingua-Engine-v0.2.0-Windows-x64-Test
+          name: Lingua-Engine-v0.3.0-Windows-x64-Test
           path: portable/
           if-no-files-found: error
           retention-days: 14

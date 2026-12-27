@@ -15,6 +15,7 @@ public partial class App : Application
             view.Measure(new Size(1360,830));
             view.Arrange(new Rect(0,0,1360,830));
             view.UpdateLayout();
+            foreach(var engine in Enum.GetValues<Lingua.Core.EngineProfile>()){view.SelectProfile(engine);view.Measure(new Size(1360,830));view.Arrange(new Rect(0,0,1360,830));view.UpdateLayout();}
             view.Close();
             Shutdown(0);
         }
