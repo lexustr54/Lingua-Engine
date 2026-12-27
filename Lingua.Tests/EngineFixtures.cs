@@ -30,6 +30,26 @@ internal static class EngineFixtures
         uint end=(uint)m.Length;m.Position=0;Big(w,(uint)meta);Big(w,end);Big(w,17u);Big(w,(uint)start);w.Write(false);w.Write(new byte[3]);
         return m.ToArray();
     }
+    // A real serialized file larger than 2 GiB: an unrelated bulk blob and
+    // localization asset at a >Int32.MaxValue offset. No copyrighted game data.
+    public static long LargeAssets(string path)
+    {
+        var text=TextAsset("localization_en.json","{\"menu\":\"New Game\",\"dialogue\":\"Hello {player}!\"}");
+        const uint bulk=2_594_344_000u;
+        using var m=new FileStream(path,FileMode.CreateNew,FileAccess.ReadWrite);
+        using var w=new BinaryWriter(m);
+        w.Write(new byte[20]);Z(w,"2019.4.40f1");w.Write(19u);w.Write(false);w.Write(1);
+        w.Write(49);w.Write(false);w.Write((short)-1);w.Write(new byte[16]);
+        w.Write(2);Align(w,4);
+        w.Write(1L);w.Write(0u);w.Write(bulk);w.Write(0);
+        w.Write(2L);w.Write(bulk);w.Write((uint)text.Length);w.Write(0);
+        w.Write(0);w.Write(0);w.Write((byte)0);
+        int meta=(int)m.Position-20;Align(w,16);long start=m.Position;
+        w.Write("KEEP_START"u8);
+        m.Position=start+bulk-8;w.Write("KEEP_END"u8);w.Write(text);
+        uint end=(uint)m.Length;m.Position=0;Big(w,(uint)meta);Big(w,end);Big(w,17u);Big(w,(uint)start);w.Write(false);w.Write(new byte[3]);
+        return start;
+    }
     public static byte[] Bundle()
     {
         byte[] assets=Assets(),resource="LINGUA TEST RESOURCE - KEEP UNCHANGED"u8.ToArray();

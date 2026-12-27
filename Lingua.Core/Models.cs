@@ -63,6 +63,7 @@ public static class DataIO
     public static readonly JsonSerializerOptions Json = new(){WriteIndented=true,PropertyNameCaseInsensitive=true,MaxDepth=128,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     public static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     public static string Hash(string s)=>Hash(Encoding.UTF8.GetBytes(s));
+    public static string HashFile(string path){using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();}
     public static void Save<T>(string file,T obj)
     {
         var full=Path.GetFullPath(file); Directory.CreateDirectory(Path.GetDirectoryName(full)!);

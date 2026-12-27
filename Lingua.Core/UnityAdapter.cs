@@ -11,7 +11,8 @@ namespace Lingua.Core;
 public static class UnityAdapter
 {
     public const string Name="Unity • paket yerelleştirme";
-    public const long MaxBytes=1280L*1024*1024;
+    public const long MaxBytes=1280L*1024*1024; // compressed bundles
+    public const long MaxSerializedBytes=16L*1024*1024*1024;
     private const int MaxText=32*1024*1024;
     private static readonly UTF8Encoding Utf8=new(false,true);
     public static bool Supports(string path)=>new[]{".assets",".unity3d",".bundle",".assetbundle"}.Contains(Path.GetExtension(path),StringComparer.OrdinalIgnoreCase);
@@ -26,23 +27,63 @@ public static class UnityAdapter
         if(result.Segments.Count==0&&result.Notes.Count>0)throw new InvalidDataException(string.Join(" • ",result.Notes.Take(4)));
         return new(Name,"",TextEncoding.Utf8,false,result.Segments,map=>Run(path,bytes,settings,physical,map,CancellationToken.None).Output??throw new InvalidDataException("Unity çıktısı oluşturulamadı."),result.Notes);
     }
+    // Serialized assets are random-access files: read their metadata and only the
+    // individual TextAsset/MonoBehaviour blobs. Never allocate the whole archive.
+    public static bool IsSerializedPath(string path)=>Path.GetExtension(path).Equals(".assets",StringComparison.OrdinalIgnoreCase);
+    public static ParsedDocument ParseFile(string path,string physical,ScanSettings settings,CancellationToken cancel=default,string? originalPhysical=null)
+    {
+        Result result;
+        try{result=RunSerializedFile(physical,originalPhysical??physical,settings,null,null,cancel);}
+        catch(Exception ex)when(Safe(ex)){throw new InvalidDataException("Unity dosyası okunamadı: "+ex.Message,ex);}
+        if(result.Segments.Count==0&&result.Notes.Count>0)throw new InvalidDataException(string.Join(" • ",result.Notes.Take(4)));
+        return new(Name,"",TextEncoding.Utf8,false,result.Segments,_=>throw new InvalidOperationException("Büyük Unity dosyası için disk tabanlı render kullanın."),result.Notes);
+    }
+    public static void RenderFile(string physical,string originalPhysical,string destination,ScanSettings settings,IReadOnlyDictionary<string,string> changes)
+        =>RunSerializedFile(physical,originalPhysical,settings,changes,destination,CancellationToken.None);
+    private static Result RunSerializedFile(string physical,string originalPhysical,ScanSettings settings,IReadOnlyDictionary<string,string>? changes,string? destination,CancellationToken token)
+    {
+        var manager=new AssetsManager();var output=new List<Segment>();var notes=new List<string>();var applied=new HashSet<string>(StringComparer.Ordinal);var found=new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            bool classData=LoadSchema(manager,originalPhysical,notes);
+            using var source=new FileStream(physical,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.RandomAccess);
+            if(source.Length>MaxSerializedBytes)throw new InvalidDataException("Unity serialized dosya sınırı: 16 GiB.");
+            if(!AssetsFile.IsAssetsFile(new AssetsFileReader(source),0,source.Length))throw new InvalidDataException("Desteklenmeyen serialized assets başlığı.");
+            source.Position=0;
+            // The original logical path keeps Managed assembly resolution local to the game.
+            var inst=manager.LoadAssetsFile(source,originalPhysical,false);
+            Process(inst,"a",manager,classData,settings,changes,output,applied,found,notes,token);
+            if(changes==null)return new(output,notes,null);
+            EnsureApplied(changes,applied);
+            using(var writer=new AssetsFileWriter(destination!))inst.file.Write(writer);
+            if(new FileInfo(destination!).Length>MaxSerializedBytes)throw new InvalidDataException("Unity çıktı boyut sınırı.");
+            return new(output,notes,null);
+        }
+        finally{manager.MonoTempGenerator?.Dispose();manager.UnloadAll(true);}
+    }
+    private static bool LoadSchema(AssetsManager manager,string actual,List<string> notes)
+    {
+        bool classData=false;
+        using var classStream=typeof(UnityAdapter).Assembly.GetManifestResourceStream("Lingua.UnityClassData");
+        if(classStream!=null){try{manager.LoadClassPackage(classStream);classData=true;}catch(Exception ex)when(Safe(ex)){notes.Add("Unity tip veritabanı yüklenemedi: "+ex.Message);}}
+        else
+        {
+            var data=Path.Combine(AppContext.BaseDirectory,"UnityData","classdata.tpk");
+            if(File.Exists(data)){manager.LoadClassPackage(data);classData=true;}
+        }
+        var managed=FindManaged(actual);
+        if(managed!=null&&classData)manager.MonoTempGenerator=new SafeMonoGenerator(managed);
+        return classData;
+    }
     private sealed record Result(List<Segment> Segments,List<string> Notes,byte[]? Output);
     private static Result Run(string path,byte[] bytes,ScanSettings settings,string? physical,IReadOnlyDictionary<string,string>? changes,CancellationToken token)
     {
         if(bytes.LongLength>MaxBytes)throw new InvalidDataException("Unity paket sınırı: 1280 MiB.");
         var manager=new AssetsManager();var output=new List<Segment>();var notes=new List<string>();var applied=new HashSet<string>(StringComparer.Ordinal);var found=new HashSet<string>(StringComparer.Ordinal);
         string actual=physical??Path.Combine(Path.GetTempPath(),Path.GetFileName(path));
-        var managed=FindManaged(actual);bool classData=false;
         try
         {
-            using var classStream=typeof(UnityAdapter).Assembly.GetManifestResourceStream("Lingua.UnityClassData");
-            if(classStream!=null){try{manager.LoadClassPackage(classStream);classData=true;}catch(Exception ex)when(Safe(ex)){notes.Add("Unity tip veritabanı yüklenemedi: "+ex.Message);}}
-            else
-            {
-                var data=Path.Combine(AppContext.BaseDirectory,"UnityData","classdata.tpk");
-                if(File.Exists(data)){manager.LoadClassPackage(data);classData=true;}
-            }
-            if(managed!=null&&classData)manager.MonoTempGenerator=new SafeMonoGenerator(managed);
+            bool classData=LoadSchema(manager,actual,notes);
             using var source=new MemoryStream(bytes,false);
             bool bundled=IsBundle(bytes);
             if(bundled)
@@ -145,6 +186,7 @@ public static class UnityAdapter
         if(inst.file.Header.Endianness){notes.Add("Big-endian Unity dosyası henüz desteklenmiyor.");return false;}
         if(classData)try{manager.LoadClassDatabaseFromPackage(inst.file.Metadata.UnityVersion);}catch(Exception ex)when(Safe(ex)){notes.Add("Unity sınıf şeması: "+ex.Message);}
         var file=inst.file;
+        var textNames=new List<string>();bool diagnostic=changes==null&&file.Reader.BaseStream.Length>UnityAdapter.MaxBytes;
         foreach(var info in file.GetAssetsOfType(AssetClassID.TextAsset))
         {
             token.ThrowIfCancellationRequested();
@@ -155,6 +197,7 @@ public static class UnityAdapter
             {
                 var raw=Raw(inst,info);int pos=0;
                 byte[] nameBytes=ReadAligned(raw,ref pos);string name=Utf8.GetString(nameBytes);
+                if(diagnostic&&textNames.Count<80)textNames.Add(name.Length>140?name[..140]:name);
                 int scriptStart=pos;byte[] script=ReadAligned(raw,ref pos);
                 var document=TextDocument(name,script,settings);
                 if(document==null)continue;
@@ -187,11 +230,11 @@ public static class UnityAdapter
             try
             {
                 var raw=Raw(inst,info);
-                if(raw.AsSpan().IndexOf("English"u8)<0&&raw.AsSpan().IndexOf("I2Languages"u8)<0)continue;
+                if(raw.AsSpan().IndexOf("English"u8)<0&&raw.AsSpan().IndexOf("english"u8)<0&&raw.AsSpan().IndexOf("I2Languages"u8)<0)continue;
                 if(!file.Metadata.TypeTreeEnabled&&!classData){if(notes.Count<30)notes.Add("I2: tip şeması eksik (classdata.tpk).");continue;}
                 var bf=manager.GetBaseField(inst,info);
                 var tables=FindI2(bf).ToList();
-                if(tables.Count==0)continue;
+                if(tables.Count==0){if(notes.Count<30)notes.Add("I2 adayı "+info.PathId+": dil tablosu şeması bulunamadı.");continue;}
                 // Refuse mismatched Mono schemas rather than mutating a partial serialization.
                 if(!bf.WriteToByteArray().AsSpan().SequenceEqual(raw)){if(notes.Count<30)notes.Add("I2 "+info.PathId+": şema birebir yeniden serileşmedi; güvenlik için atlandı.");continue;}
                 bool edit=false;
@@ -200,7 +243,7 @@ public static class UnityAdapter
                     var terms=ArrayField(tables[t]["mTerms"]);var langs=ArrayField(tables[t]["mLanguages"]);
                     if(terms==null||langs==null)continue;
                     int en=langs.Children.FindIndex(x=>StringValue(x["Code"]).Equals("en",StringComparison.OrdinalIgnoreCase)||StringValue(x["Code"]).StartsWith("en-",StringComparison.OrdinalIgnoreCase)||StringValue(x["Name"]).Equals("English",StringComparison.OrdinalIgnoreCase));
-                    if(en<0)continue;
+                    if(en<0){if(notes.Count<30)notes.Add("I2 tablosu "+info.PathId+": İngilizce dil yuvası bulunamadı.");continue;}
                     for(int i=0;i<terms.Children.Count;i++)
                     {
                         var term=terms.Children[i];var key=StringValue(term["Term"]);var type=term["TermType"];if(string.IsNullOrEmpty(key)||(!type.IsDummy&&type.AsInt!=0))continue;
@@ -217,6 +260,7 @@ public static class UnityAdapter
             }
             catch(Exception ex)when(Safe(ex)){if(changes!=null)throw new InvalidDataException("Unity I2 düzenleme başarısız: "+root,ex);if(notes.Count<30)notes.Add("I2 "+info.PathId+": "+ex.Message);}
         }
+        if(diagnostic)notes.Add("Büyük Unity varlık dizini: "+file.GetAssetsOfType(AssetClassID.TextAsset).Count+" TextAsset, "+file.GetAssetsOfType(AssetClassID.MonoBehaviour).Count+" MonoBehaviour. TextAsset adları: "+string.Join(", ",textNames));
         if(output.Count>Scanner.EntryLimit)throw new InvalidDataException("Unity metin sınırı.");
         return dirty;
     }

@@ -1,4 +1,4 @@
-# Lingua Engine — Türkçe Yama Stüdyosu (v0.3.0)
+# Lingua Engine — Türkçe Yama Stüdyosu (v0.3.1)
 
 Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygulaması. Üyelik, API anahtarı ve internet zorunlu değildir. Bu bir motor başına adaptör kullanan geliştirici önizlemesidir; tüm oyun motorlarının şifreli/özel paket biçimlerini açan evrensel bir unpacker değildir.
 
@@ -8,14 +8,14 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 3. `CALISTIR.bat` veya `portable/Lingua.exe` dosyasını aç. Derlenmiş uygulamayı kullanmak için SDK gerekmez.
 4. Dilersen Inno Setup ile `Lingua.iss` derleyerek stüdyoya kurulum paketi oluştur.
 
-## 0.3.0 motor çalışma alanları
+## 0.3.1 motor çalışma alanları
 - Sol menüde otomatik algılama ve Unity, Unreal, Ren’Py, RPG Maker, Godot ve genel metin profilleri. Motor tespiti dosya/klasör işaretlerine dayanır; yanlışsa manuel seç.
 - Unity FS ve serialized .assets: AssetsTools.NET 3.0.4, tanınan yerelleştirme TextAsset'leri (JSON/CSV/XML/PO/TXT gibi) ve şeması birebir doğrulanabilen I2 LanguageSource tabloları. I2 mevcut İngilizce dil yuvası Türkçe ile değiştirilir, diğer diller korunur. Font atlası otomatik değiştirilmez. IL2CPP özel MonoBehaviour şemaları, Addressables hash/katalog güncellemeleri ve özel ikili formatlar desteklenmez.
 - Unreal: standart **açılmış** .locres v0–v3 düzenleme; namespace, anahtar ve kaynak hash korunur. .pak/.utoc/.ucas açma/şifre çözme yok.
 - Ren’Py: mevcut çeviri string blokları; isteğe bağlı deneysel açık label diyalogları. .rpa/.rpyc decompile edilmez. RPG Maker açık MV/MZ JSON ve Godot açık CSV/PO sürer.
 - Managed ve motor SDK belgeleri, loglar ve belirgin diğer dil klasörleri atlanır. Bir oyun farklı adlandırma kullanıyorsa teknik alan seçeneğini sadece kontrollü olarak aç.
 - Test ZIP içinde `examples/EngineFixtures` bağımsız sentetik dosyalar: UnityTest, UnrealTest, RenPyTest. Her birini ayrı klasör olarak seç. Uygulama oyun çalıştırmaz; gerçek oyun sürümü ve oyun içi font/Türkçe görüntü testi ayrıca gerekli.
-- Unity kaynak/çıktı dosyası başına 1280 MiB, açılmış UnityFS 3 GiB sınırı; yama/geri yükleme toplam 3 GiB. İşlem belleği ve disk alanı gerekir. Orijinal dosyaları ve oyun kayıtlarını ayrıca yedekle.
+- Unity serialized .assets dosyaları disk üzerinden 16 GiB sınırına kadar okunur/yazılır (Unity biçiminin kendi sınırları geçerlidir); UnityFS için 1280 MiB sıkıştırılmış ve 3 GiB açılmış sınır; yama/geri yükleme toplam 64 GiB. Temp diskte orijinal ve çıktı kopyalarına, oyun diskinde yedek ve kurulum kopyasına yetecek alan bırak. İşlem belleği ve disk alanı gerekir. Orijinal dosyaları ve oyun kayıtlarını ayrıca yedekle.
 
 ## Çevrimdışı otomatik çeviri
 - Çeviri yardımı bölümünden **Modeli indir ve kur**: Argos İngilizce → Türkçe 1.5 modeli bir defa resmi sunucudan indirilir. Alternatif olarak güvenilen .argosmodel dosyası içe aktarılabilir. Model ağırlıkları ZIP içine dahil değildir.
@@ -33,7 +33,7 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 - Yama kurmadan önce oyunu kapat ve doğru sürümü seç. Ön doğrulama tüm dosyalar için başarılı olmadan değiştirme yapılmaz. Orijinal veri `.lingua-backups` içinde tutulur. Geri yükleme sırasında değişen dosyalar korunur.
 
 ## Desteklenen biçimler
-| Biçim | v0.3.0 |
+| Biçim | v0.3.1 |
 |---|---|
 | JSON | Değer dizgeleri, biçimi ve anahtarları koruyan aralık-temelli düzenleme |
 | RPG Maker MV/MZ | Açık data JSON; bilinen diyalog/karakter/veritabanı alanları, seçenekler |
@@ -50,7 +50,7 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 - Sembolik bağlantı/junction ve yol geçişi engellenir. Dosyaları önce hazırlar, sonra değiştirir; hata durumunda geri almaya çalışır. Elektrik kesintisi veya eşzamanlı başka uygulama değişikliklerine karşı tam ACID garantisi yoktur; bağımsız yedek kalır.
 - Biçim yer tutucuları (`{player}`, `%d`, etiketler, kaçış dizileri) ve satır sayısı denetlenir. Dilbilgisi, metin genişliği, font atlası ve oyun içi render ayrı manuel QA gerektirir.
 - UTF-8/UTF-8 BOM, UTF-16 LE ve açıkça seçilen Windows-1254/1252. Türkçe karakteri kodlayamayan eski formatlar hata verir; sessizce karakter kaybetmez.
-- 16 MiB açık metin, 64 MiB LocRes, 1280 MiB Unity dosyası, 250.000 metin ve 3 GiB toplam yama verisi sınırları. Çok büyük arşivler için adaptör geliştirilmelidir.
+- 16 MiB açık metin, 64 MiB LocRes, 16 GiB serialized Unity dosyası (UnityFS 1280 MiB), 250.000 metin ve 64 GiB toplam yama verisi sınırları. Çok büyük arşivler için adaptör geliştirilmelidir.
 - Oyun kurulum kaynaklarına yalnızca kullanıcı tarafından seçilen ve doğrulanan yama kurulumu sırasında yazılır. Çeviri projesi kaynak metin içerir; herkese dağıtmadan önce hakları kontrol et. Yama dosyasını yalnızca dağıtım hakkına sahip olduğun çeviriler için kullan.
 - CSV içe aktarında kaynak ve anahtar eşleşmesi zorunludur. Elektronik tabloya aktarırken metinlerin formül olarak çalışmamasını sağlamak üzere sütunları metin biçiminde içe aktar.
 - Yeni oyun formatları için `ITextAdapter` yazılabilir; bu sürüm güvenilmeyen dış DLL eklentilerini otomatik yüklemez.

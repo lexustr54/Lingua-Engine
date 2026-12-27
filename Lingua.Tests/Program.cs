@@ -15,6 +15,30 @@ void Fixture(string root){File.WriteAllText(Path.Combine(root,"lang.json"),"{\r\
 Project ProjectAt(string root){var p=Scanner.Scan(root,new()).Project;p.Name="Test";p.Entries.First(x=>x.Source=="New Game").Target="Yeni Oyun";p.Entries.First(x=>x.Source=="Hello, {player}!").Target="Merhaba, {player}!";return p;}
 if(args.Length==2&&args[0]=="--make-engine-demo"){EngineFixtures.Create(args[1]);return 0;}
 Test("Unity TextAsset structured localization roundtrip",()=>{var data=EngineFixtures.Assets();var doc=Adapters.Parse("test.assets",data,new());Assert(doc.Segments.Count==2);var edit=new Dictionary<string,string>{{doc.Segments[0].Key,"Yeni Oyun"}};var after=doc.Render(edit);var reloaded=Adapters.Parse("test.assets",after,new());Assert(reloaded.Segments.Any(s=>s.Original=="Yeni Oyun"));Assert(reloaded.Segments.Any(s=>s.Original=="Hello {player}!"));});
+Test("Unity disk-backed serialized patch apply and restore",()=>Temp(root=>{
+    var path=Path.Combine(root,"resources.assets");File.WriteAllBytes(path,EngineFixtures.Assets());
+    var before=DataIO.HashFile(path);var report=Scanner.Scan(root,new());
+    Assert(report.Project.Entries.Count==2,string.Join(" / ",report.Notes));
+    report.Project.Entries.First(x=>x.Source=="New Game").Target="Yeni Oyun";
+    var m=Patcher.Build(report.Project,Path.Combine(root,"disk.lingua"));Assert(DataIO.HashFile(path)==before);
+    var backup=Patcher.Apply(root,m);Assert(Scanner.Scan(root,new()).Project.Entries.Any(x=>x.Source=="Yeni Oyun"));Patcher.Restore(root,backup);Assert(DataIO.HashFile(path)==before);
+}));
+if(args.Length==1&&args[0]=="--large-unity-smoke")
+{
+    Test("Unity 2.59 GB serialized stream extraction and rewrite",()=>Temp(root=>{
+        string path=Path.Combine(root,"resources.assets"),dest=Path.Combine(root,"rendered.assets");
+        EngineFixtures.LargeAssets(path);Assert(new FileInfo(path).Length>int.MaxValue);
+        var doc=UnityAdapter.ParseFile("resources.assets",path,new());Assert(doc.Segments.Count==2,string.Join(" / ",doc.Notes??Array.Empty<string>()));
+        var map=new Dictionary<string,string>{{doc.Segments[0].Key,"Yeni Oyun"}};
+        UnityAdapter.RenderFile(path,path,dest,new(),map);
+        var reloaded=UnityAdapter.ParseFile("rendered.assets",dest,new());Assert(reloaded.Segments.Any(x=>x.Original=="Yeni Oyun"));
+        using var f=new FileStream(dest,FileMode.Open,FileAccess.Read);var af=new AssetsTools.NET.AssetsFile();af.Read(new AssetsTools.NET.AssetsFileReader(f));var info=af.GetAssetInfo(1);
+        Assert(info.ByteSize==2_594_344_000u);var b=new byte[10];f.Position=info.GetAbsoluteByteOffset(af);f.ReadExactly(b);Assert(Str(b)=="KEEP_START");
+        b=new byte[8];f.Position=info.GetAbsoluteByteOffset(af)+info.ByteSize-8;f.ReadExactly(b);Assert(Str(b)=="KEEP_END");af.Close();
+    }));
+    Console.WriteLine($"Large Unity result: {pass} passed, {fail} failed");
+    return fail==0?0:1;
+}
 Test("Unity bundle compressed rebuild and reread",()=>{var data=EngineFixtures.Bundle();var doc=Adapters.Parse("data.unity3d",data,new());Assert(doc.Segments.Count==2);var edit=new Dictionary<string,string>{{doc.Segments[0].Key,"Yeni Oyun"}};var after=doc.Render(edit);Assert(doc.Render(edit).SequenceEqual(after),"Unity output must be deterministic");var reloaded=Adapters.Parse("data.unity3d",after,new());Assert(reloaded.Segments.Any(s=>s.Original=="Yeni Oyun"));});
 Test("Unity auto detection ignores managed documentation and supports patch backup",()=>Temp(root=>{EngineFixtures.Create(root);var game=Path.Combine(root,"UnityTest");var report=Scanner.Scan(game,new());Assert(report.Project.Settings.Engine==EngineProfile.Unity);Assert(report.Project.Entries.Count==2,string.Join(" / ",report.Notes));var path=Path.Combine(game,"Demo_Data","data.unity3d");var before=File.ReadAllBytes(path);report.Project.Entries.First(e=>e.Source=="New Game").Target="Yeni Oyun";var m=Patcher.Build(report.Project,Path.Combine(root,"test.lingua"));var backup=Patcher.Apply(game,m);Assert(Scanner.Scan(game,new()).Project.Entries.Any(e=>e.Source=="Yeni Oyun"));Patcher.Restore(game,backup);Assert(File.ReadAllBytes(path).SequenceEqual(before));}));
 for(int ver=0;ver<=3;ver++){int v=ver;Test("Unreal LocRes v"+v+" roundtrip and shared string isolation",()=>{var doc=Adapters.Parse("test.locres",EngineFixtures.LocRes(v),new());Assert(doc.Segments.Count==2);var after=doc.Render(new Dictionary<string,string>{{doc.Segments[0].Key,"Kapıyı aç."}});var parsed=Adapters.Parse("test.locres",after,new());Assert(parsed.Segments[0].Original=="Kapıyı aç."&&parsed.Segments[1].Original=="Open the gate.");});}

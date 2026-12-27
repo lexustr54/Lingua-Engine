@@ -25,6 +25,11 @@ jobs:
         run: |
           dotnet run --project Lingua.Tests/Lingua.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Large Unity serialized file smoke test
+        shell: pwsh
+        run: |
+          dotnet run --project Lingua.Tests/Lingua.Tests.csproj -c Release -- --large-unity-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish Windows x64 studio
         shell: pwsh
         run: |
@@ -83,7 +88,7 @@ jobs:
           Get-ChildItem portable -File -Recurse | Where-Object Name -like '*.exe' | Get-FileHash -Algorithm SHA256 | Format-Table
       - uses: actions/upload-artifact@v4
         with:
-          name: Lingua-Engine-v0.3.0-Windows-x64-Test
+          name: Lingua-Engine-v0.3.1-Windows-x64-Test
           path: portable/
           if-no-files-found: error
           retention-days: 14
