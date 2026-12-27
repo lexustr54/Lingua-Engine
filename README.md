@@ -24,6 +24,17 @@ Windows 10/11 için yerel, C# / .NET 10 / WPF tabanlı oyun yerelleştirme uygul
 - Yer tutucular ve satır sonları korunur. Oyuna özgü bağlam, terimler ve dilbilgisi insan kontrolü gerektirir.
 - [Argos model kaynağı](https://www.argosopentech.com/), [CTranslate2](https://github.com/OpenNMT/CTranslate2), [SentencePiece](https://github.com/google/sentencepiece); taşınabilir çalışma ortamının lisansları kendi dosyalarıyla birlikte gelir.
 
+## Çeviri kalitesi ve gerçek oyun testi
+
+> **Önemli:** Otomatik çeviri kapsamı, çeviri doğruluğu ile aynı şey değildir.
+
+- Kullanıcı tarafından gerçekleştirilen gerçek bir Ren’Py oyun testinde 40 dosyada 5.506 metin bulundu. Toplu çeviri yaklaşık **%98 tamamlanma** gösterdi; bu çalıştırmada 91 metin atlandı. Oluşturulan Türkçe yama oyun içinde başarıyla çalıştı.
+- Çevrimdışı İngilizce → Türkçe motoru tek tek cümleleri çevirir; karakter ilişkileri, önceki ve sonraki diyaloglar, deyimler, mecazi anlatımlar ve anlatım bağlamını her zaman anlayamaz. Bu nedenle bazı cümleler garip, karışık veya anlamca hatalı olabilir.
+- Yüksek kapsama rağmen profesyonel düzeyde çeviri veya her oyun için %100 sonuç garanti edilmez. Yayımlamadan önce taslakları kontrol et; atlananları yeniden dene ve oyunda test et.
+- Bu sürümde biçim etiketlerini koruma, satır bazında yeniden deneme ve güncel projeden EXE oluşturma iyileştirildi.
+
+**English — Translation quality:** In a user-tested Ren’Py game, Lingua detected 5,506 text entries across 40 files; batch translation reached approximately 98% completion, with 91 entries skipped in that run. The generated Turkish patch worked in-game. This is translation coverage, not an accuracy score. The offline English-to-Turkish engine does not reliably understand narrative context, idioms or surrounding dialogue, so some translations may be awkward, confusing or incorrect. Human review is recommended. Results vary by game and format.
+
 ## Çalışma akışı
 - **Proje ve tarama:** Önce oyun klasörünü seç. Demo oyunu seçeneği izole örnek oluşturur. Tarama yalnızca okur; teknik alan filtreleri ve kodlama seçilebilir.
 - **Çeviri stüdyosu:** Kaynak ve Türkçe metni yan yana gör; dosya, durum veya metinle filtrele. Çeviriyi onayla, CSV dışarı/içeri aktar, projeni kaydet.
